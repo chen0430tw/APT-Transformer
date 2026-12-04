@@ -3,6 +3,9 @@
 快速测试LECaC Alpha Warmup是否工作
 运行时间：<1分钟
 """
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..', '..')))  # 仓库根目录
+
 import torch
 import torch.nn as nn
 

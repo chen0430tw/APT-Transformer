@@ -354,7 +354,7 @@ Phase 3: Kernel Fusion（Q4 2026）
 
 - [完整技术文档](./VRAM_OPTIMIZATION_GUIDE.md) - 详细技术说明
 - [快速开始指南](./QUICKSTART_WARMUP.md) - 5分钟解决NaN
-- [示例代码](../example_lecac_warmup_training.py) - 可运行示例
+- [示例代码](../examples/vgpu/example_lecac_warmup_training.py) - 可运行示例
 
 ---
 

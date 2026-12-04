@@ -49,7 +49,7 @@ bash run_hlbd_hardcore_training.sh
 ### 方法3: 直接调用训练脚本
 
 ```bash
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Hardcore_Full_V2.json \
     --output-dir models/hlbd_hardcore_v2 \
     --epochs 50 \

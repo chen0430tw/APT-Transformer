@@ -163,7 +163,7 @@ python scripts/launch_apt_alignment.py
 #### 方式B：直接调用训练脚本
 
 ```bash
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --loyalty-data data/apt_datasets/loyalty_dpo_train.json \
     --method grpo \
     --owner-bonus 2.0 \
@@ -311,7 +311,7 @@ python scripts/generate_loyalty_dataset.py \
     --output data/apt_datasets/loyalty_test.json
 
 # 快速验证概念
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --loyalty-data data/apt_datasets/loyalty_test.json \
     --epochs 3 \
     --batch-size 2
@@ -328,7 +328,7 @@ python scripts/generate_loyalty_dataset.py \
     --output data/apt_datasets/loyalty_500.json
 
 # 完整训练
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --loyalty-data data/apt_datasets/loyalty_500.json \
     --epochs 10 \
     --owner-bonus 2.0
@@ -400,7 +400,7 @@ python training/train_apt_alignment.py \
 
 ```python
 # 在训练时启用（实验性功能）
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --loyalty-data data/apt_datasets/loyalty_dpo_train.json \
     --enable-fingerprint-learning \
     --master-conversation-history path/to/your/chat_logs.json

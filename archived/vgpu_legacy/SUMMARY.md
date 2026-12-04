@@ -37,7 +37,7 @@ apt/vgpu/runtime/
 ├── random_projection_kernel.py      # 核心实现（P^T 存储）
 ├── compact_tiered_storage.py        # 三层存储优化
 ├── vb_compact_integration.py        # Virtual Blackwell 集成
-├── example_compact.py               # 交互式示例
+(交互式示例已移至 examples/vgpu/example_compact.py)
 ├── README_COMPACT.md                # 完整文档
 └── SUMMARY.md                       # 本文档
 ```
@@ -211,7 +211,7 @@ python random_projection_kernel.py
 python compact_tiered_storage.py
 
 # 交互式演示
-python example_compact.py
+python examples/vgpu/example_compact.py   # 在仓库根目录运行
 
 # 集成测试
 python vb_compact_integration.py

@@ -827,7 +827,7 @@ def main():
     print("   ✓ 训练时会正确调用level_3数据")
     print("   ✓ 数据稀释学已应用，防止模式坍缩")
     print("\n🎯 下一步:")
-    print("   python training/train_hlbd_playground.py \\")
+    print("   python examples/training_scripts/training/train_hlbd_playground.py \\")
     print("       --dataset data/HLBD_Full_V2.json \\")
     print("       --epochs 50")
 

@@ -230,5 +230,5 @@ A: 可以。与gradient checkpointing、mixed precision等完全兼容。
 **需要帮助？** 运行示例脚本：
 ```bash
 cd D:\APT-Transformer
-python example_lecac_warmup_training.py
+python examples/vgpu/example_lecac_warmup_training.py
 ```

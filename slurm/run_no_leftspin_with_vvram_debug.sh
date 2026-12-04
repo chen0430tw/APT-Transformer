@@ -20,7 +20,7 @@ echo "开始时间: $(date)"
 echo "============================================"
 
 # 使用debug wrapper运行训练（已启用 anomaly detection）
-srun python disable_leftspin_wrapper_debug.py \
+srun python scripts/debug/disable_leftspin_wrapper_debug.py \
     --output-dir ./test_no_leftspin_vvram_debug \
     --max-steps 10 \
     --save-interval 10 \

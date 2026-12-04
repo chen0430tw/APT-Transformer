@@ -32,7 +32,7 @@ python -c "import torch; print(torch.__version__)"
 python scripts/download_optional_assets.py
 
 # 运行测试
-pytest tests/test_smoke.py
+pytest tests/l0_kernel/test_smoke.py
 ```
 
 ### 5分钟上手

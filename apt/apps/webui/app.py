@@ -9,7 +9,7 @@ Gradio-based web interface for:
 
 🔮 Implementation based on preparation code from:
 - apt_model/training/gradient_monitor.py:export_for_webui()
-- tests/test_trainer_complete.py:TestWebUIDataInterface
+- tests/l0_kernel/test_trainer_complete.py:TestWebUIDataInterface
 """
 
 import json
@@ -1134,8 +1134,8 @@ def create_webui():
             ---
             **🔮 Implementation Note**: This WebUI uses preparation code ("伏笔") from:
             - `apt_model/training/gradient_monitor.py:export_for_webui()` (lines 260-302)
-            - `tests/test_trainer_complete.py:TestWebUIDataInterface` (lines 599-682)
-            - `tests/test_trainer_complete.py:api_inference()` prototype (lines 421-458)
+            - `tests/l0_kernel/test_trainer_complete.py:TestWebUIDataInterface` (lines 599-682)
+            - `tests/l0_kernel/test_trainer_complete.py:api_inference()` prototype (lines 421-458)
             """
         )
 

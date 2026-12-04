@@ -1,3 +1,5 @@
+> ⚠️ 本文描述的是 2026-12-04 前的旧实现，相关代码已归档到 `archived/vgpu_legacy/`。现行实现见 [ACCELERATION.md](ACCELERATION.md)。
+
 # 如何在整个APT项目启用虚拟Blackwell
 
 > **✨ 新功能：现已支持华为昇腾NPU！** 虚拟Blackwell自动检测并优化GPU/NPU/CPU设备。详见：[NPU集成指南](./NPU_INTEGRATION_GUIDE.md)
@@ -420,7 +422,7 @@ export ENABLE_VIRTUAL_BLACKWELL=1
 export VB_MODE=balanced
 export VB_AUTO_PATCH=1
 
-python training/train_vb_apt.py --config medium --epochs 20
+python examples/training_scripts/training/train_vb_apt.py --config medium --epochs 20
 ```
 
 **或者代码启用** - 2行：

@@ -26,7 +26,7 @@ tests/
 ### 运行训练脚本
 
 ```bash
-python tests/test_hlbd_quick_learning.py
+python tests/l0_kernel/test_hlbd_quick_learning.py
 ```
 
 ### 训练过程
@@ -246,7 +246,7 @@ RuntimeError: Error(s) in loading state_dict
 
 **原因**：未运行训练脚本或保存目录不存在
 
-**解决**：先运行 `python tests/test_hlbd_quick_learning.py`
+**解决**：先运行 `python tests/l0_kernel/test_hlbd_quick_learning.py`
 
 ---
 

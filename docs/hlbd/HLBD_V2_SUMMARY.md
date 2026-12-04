@@ -251,7 +251,7 @@ python3 launch_hlbd_hardcore_training.py
 bash run_hlbd_hardcore_training.sh
 
 # 方法3: 直接调用
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Hardcore_Full_V2.json \
     --epochs 50 \
     --batch-size 32

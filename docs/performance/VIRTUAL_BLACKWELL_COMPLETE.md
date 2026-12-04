@@ -1,3 +1,5 @@
+> ⚠️ 本文描述的是 2026-12-04 前的旧实现，相关代码已归档到 `archived/vgpu_legacy/`。现行实现见 [ACCELERATION.md](ACCELERATION.md)。
+
 # 虚拟Blackwell完整集成文档
 
 ## 🎯 项目概述
@@ -108,7 +110,7 @@ python train_vb_apt.py --config large --vgpu-auto --mixed-precision
 ```
 
 **文件**：
-- `training/train_vb_apt.py` (650行)
+- `examples/training_scripts/training/train_vb_apt.py` (650行)
 - `docs/VGPU_QUICK_START.md` (400行)
 
 ---

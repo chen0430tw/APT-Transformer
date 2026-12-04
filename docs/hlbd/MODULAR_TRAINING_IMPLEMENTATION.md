@@ -22,7 +22,7 @@
 
 #### A. 多数据集加载器
 
-**文件**: `training/train_hlbd_playground.py`
+**文件**: `examples/training_scripts/training/train_hlbd_playground.py`
 
 **修改内容**:
 
@@ -197,7 +197,7 @@ def check_dependencies():
 def main():
     """一键启动模块化训练"""
     cmd = [
-        'python3', 'training/train_hlbd_playground.py',
+        'python3', 'examples/training_scripts/training/train_hlbd_playground.py',
         '--datasets',
         'data/HLBD_Full_V2.json',
         'data/HLBD_Hardcore_Full_V2.json',
@@ -456,7 +456,7 @@ python3 launch_hlbd_modular_training.py
 
 ```bash
 # 只训练特定组合
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets \
         data/HLBD_Full_V2.json \
         data/custom_dataset.json \
@@ -467,7 +467,7 @@ python3 training/train_hlbd_playground.py \
 
 ```bash
 # 旧脚本仍然可用
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Hardcore_Full_V2.json \
     --epochs 100
 ```
@@ -616,7 +616,7 @@ data/
 
 ### 代码位置
 
-- **训练脚本**: `training/train_hlbd_playground.py`
+- **训练脚本**: `examples/training_scripts/training/train_hlbd_playground.py`
 - **启动器**: `launch_hlbd_modular_training.py`
 - **数据集**: `data/HLBD_Full_V2.json`, `data/HLBD_Hardcore_Full_V2.json`
 - **生成器**: `tools/generate_hlbd_full_v2.py`, `tools/generate_hlbd_hardcore_v2.py`

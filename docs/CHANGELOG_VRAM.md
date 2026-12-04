@@ -73,7 +73,7 @@ should_quantize = (
 - 📚 新增 `QUICKSTART_WARMUP.md` - 5分钟快速开始指南
 - 📚 新增 `OPTIMIZATION_COMPARISON.md` - 优化方案对比矩阵
 - 📚 新增 `CHANGELOG_VRAM.md` - 版本更新日志
-- 📝 新增 `example_lecac_warmup_training.py` - 完整训练示例
+- 📝 新增 `examples/vgpu/example_lecac_warmup_training.py` - 完整训练示例
 
 #### 性能数据
 

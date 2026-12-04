@@ -725,10 +725,10 @@ python -m apt_model --help
 pytest tests/
 
 # 快速smoke test
-pytest tests/test_smoke.py -v
+pytest tests/l0_kernel/test_smoke.py -v
 
 # 测试特定模块
-pytest tests/test_compression_plugin.py -v
+pytest tests/l1_performance/test_compression_plugin.py -v
 ```
 
 ---

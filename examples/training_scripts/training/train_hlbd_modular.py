@@ -315,7 +315,7 @@ def main():
     print("✅ 模块化数据加载完成！")
     print("=" * 60)
     print()
-    print("🎯 下一步: 集成到完整的training/train_hlbd_playground.py")
+    print("🎯 下一步: 集成到完整的 examples/training_scripts/training/train_hlbd_playground.py")
 
     return 0
 

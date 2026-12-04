@@ -5,7 +5,7 @@ setup:
 
 smoke:
 	if command -v pytest >/dev/null 2>&1; then \
-		pytest -q tests/test_smoke.py; \
+		pytest -q tests/l0_kernel/test_smoke.py; \
 	else \
 		python -c 'print("pytest not available; smoke skipped")'; \
 	fi

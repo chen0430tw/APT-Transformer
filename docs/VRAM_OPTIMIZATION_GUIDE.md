@@ -361,8 +361,8 @@ apt/vgpu/runtime/
 ├── virtual_vram.py             # Virtual VRAM核心
 └── virtual_vram_v2.py          # V2.0架构（规划中）
 
-example_lecac_warmup_training.py  # 使用示例
-test_dual_quantization_fix.py     # 双重量化测试
+examples/vgpu/example_lecac_warmup_training.py  # 使用示例
+tests/manual/test_dual_quantization_fix.py     # 双重量化测试
 ```
 
 ### API接口

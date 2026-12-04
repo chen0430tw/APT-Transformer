@@ -123,7 +123,7 @@ def launch_training():
     print()
 
     # Build command
-    cmd = ["python3", "training/train_hlbd_playground.py"]
+    cmd = ["python3", "examples/training_scripts/training/train_hlbd_playground.py"]
     for key, value in params.items():
         if isinstance(value, bool):
             if value:
@@ -169,8 +169,8 @@ def launch_training():
 
 def main():
     """主函数"""
-    # Change to script directory
-    script_dir = Path(__file__).parent
+    # 切到仓库根目录（训练脚本路径相对于仓库根）
+    script_dir = Path(__file__).resolve().parents[2]
     os.chdir(script_dir)
 
     # Launch training

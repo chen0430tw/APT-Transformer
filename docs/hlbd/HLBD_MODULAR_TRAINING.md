@@ -87,7 +87,7 @@ python3 launch_hlbd_modular_training.py
 ### 方法2: 直接调用训练脚本
 
 ```bash
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets data/HLBD_Full_V2.json data/HLBD_Hardcore_Full_V2.json \
     --epochs 50 \
     --save-dir hlbd_modular \
@@ -98,12 +98,12 @@ python3 training/train_hlbd_playground.py \
 
 ```bash
 # 只训练HLBD Full（单数据集）
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Full_V2.json \
     --epochs 100
 
 # 训练所有可用数据集
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets data/*.json \
     --epochs 50
 ```
@@ -255,7 +255,7 @@ random.shuffle(all_pairs)
 --batch-size 8
 
 # 或减小模型尺寸
-# 修改 training/train_hlbd_playground.py:
+# 修改 examples/training_scripts/training/train_hlbd_playground.py:
 # PlaygroundConfig.d_model = 128
 ```
 
@@ -478,7 +478,7 @@ RuntimeError: CUDA out of memory
 --batch-size 8
 
 # 方案2: 减小模型
-# 编辑 training/train_hlbd_playground.py
+# 编辑 examples/training_scripts/training/train_hlbd_playground.py
 # PlaygroundConfig.d_model = 128
 ```
 
@@ -513,7 +513,7 @@ Warning: Vocabulary full, using [UNK]
 **解决**:
 ```bash
 # 增加vocab_size
-# 编辑 training/train_hlbd_playground.py
+# 编辑 examples/training_scripts/training/train_hlbd_playground.py
 # tokenizer = DynamicTagTokenizer(vocab_size=10000)
 ```
 

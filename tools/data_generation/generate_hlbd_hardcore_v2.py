@@ -822,7 +822,7 @@ def main():
     print("   4. ✓ 难度梯度分布（避免难度聚集）")
     print("   5. ✓ 去重机制确保（避免重复学习）")
     print("\n🎯 使用方法:")
-    print("   python training/train_hlbd_playground.py \\")
+    print("   python examples/training_scripts/training/train_hlbd_playground.py \\")
     print("       --dataset ../data/HLBD_Hardcore_Full_V2.json \\")
     print("       --epochs 50 \\")
     print("       --batch-size 32")

@@ -19,14 +19,14 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(current_dir)
 sys.path.insert(0, project_root)
 
-from apt.apt_model.modeling.apt_model import (
+from apt_model.modeling.apt_model import (
     APTModel,
     APTModelConfiguration,
     DBCDAC_Optimizer,
     create_gradient_stabilizer_hook
 )
-from apt.core.generation.generator import generate_natural_text
-from apt.core.generation.evaluator import evaluate_text_quality
+from apt_model.generation.generator import generate_natural_text
+from apt_model.generation.evaluator import evaluate_text_quality
 
 
 class SimpleCharTokenizer_BACKUP:

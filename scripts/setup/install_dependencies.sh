@@ -69,6 +69,6 @@ except ImportError:
 echo ""
 echo "下一步:"
 echo "1. 生成HLBD数据集: python generate_hlbd_hardcore.py"
-echo "2. 训练模型: python tests/test_hlbd_quick_learning.py --epochs 100"
+echo "2. 训练模型: python tests/l0_kernel/test_hlbd_quick_learning.py --epochs 100"
 echo "3. 验证模型: python verify_hlbd_model.py --model <模型路径>"
 echo "4. 可视化: python visualize_training.py --log-dir demo_visualization --offline"

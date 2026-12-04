@@ -23,7 +23,7 @@
 apt/vgpu/runtime/
 ├── random_projection_kernel.py    # 核心实现
 ├── vb_compact_integration.py       # Virtual Blackwell 集成
-├── example_compact.py              # 使用示例
+(示例已移至 examples/vgpu/example_compact.py)
 └── README_COMPACT.md               # 本文档
 ```
 
@@ -293,7 +293,7 @@ cd D:\APT-Transformer\apt\vgpu\runtime
 python random_projection_kernel.py
 
 # 交互式演示
-python example_compact.py
+python examples/vgpu/example_compact.py   # 在仓库根目录运行
 
 # 集成测试
 python vb_compact_integration.py

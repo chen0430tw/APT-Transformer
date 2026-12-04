@@ -12,7 +12,7 @@ import pytest
 import tempfile
 from pathlib import Path
 
-from apt.apt_model.plugins.version_manager import (
+from apt_model.plugins.version_manager import (
     Version,
     PluginDependency,
     PluginMetadata,

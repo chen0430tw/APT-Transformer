@@ -223,7 +223,7 @@ random.shuffle(all_samples)
 python3 launch_hlbd_hardcore_training.py
 
 # 或手动指定
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Hardcore_Full_V2.json \
     --epochs 50 \
     --batch-size 32 \
@@ -243,7 +243,7 @@ python3 training/train_hlbd_playground.py \
 ### HLBD Full 训练
 
 ```bash
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Full_V2.json \
     --epochs 50 \
     --batch-size 32 \
@@ -392,7 +392,7 @@ for sample in samples:
 
 2. **训练 HLBD Full**
    ```bash
-   python3 training/train_hlbd_playground.py \
+   python3 examples/training_scripts/training/train_hlbd_playground.py \
        --dataset data/HLBD_Full_V2.json \
        --epochs 50
    ```

@@ -40,33 +40,21 @@ warnings.warn(
     "Importing Virtual Blackwell from apt.perf.optimization is deprecated. "
     "Please use apt.vgpu instead:\n"
     "  OLD: from apt.perf.optimization import VirtualBlackwellAdapter\n"
-    "  NEW: from apt.vgpu.runtime import VirtualBlackwellAdapter",
+    "  NEW: from apt.vgpu.runtime import apply_virtual_blackwell_v64",
     DeprecationWarning,
     stacklevel=2
 )
 
-try:
-    from apt.vgpu.runtime import (
-        VirtualBlackwellAdapter,
-        create_virtual_blackwell,
-        VBOptimizedLinear,
-        VBModelWrapper,
-        enable_vb_optimization,
-        VGPUStack,
-        VGPULevel,
-        VGPUStackLinear,
-        create_vgpu_stack,
-    )
-except ImportError:
-    VirtualBlackwellAdapter = None
-    create_virtual_blackwell = None
-    VBOptimizedLinear = None
-    VBModelWrapper = None
-    enable_vb_optimization = None
-    VGPUStack = None
-    VGPULevel = None
-    VGPUStackLinear = None
-    create_vgpu_stack = None
+# 新实现（apt.vgpu.runtime 重写后的真实接口）
+from apt.vgpu.runtime import VBOptimizedLinearV64 as VBOptimizedLinear, enable_vb_optimization
+# 以下旧名对应的模块已归档（archived/vgpu_legacy/），保留名字仅为兼容
+VirtualBlackwellAdapter = None
+create_virtual_blackwell = None
+VBModelWrapper = None
+VGPUStack = None
+VGPULevel = None
+VGPUStackLinear = None
+create_vgpu_stack = None
 try:
     from apt.vgpu.scheduler import (
         VGPUResourceEstimator,
@@ -82,14 +70,7 @@ except ImportError:
     VGPUConfig = None
     quick_estimate = None
 
-# 暂时保留旧导入方式（用于gradual migration）
-try:
-    try:
-        from apt.vgpu.runtime.vb_integration import TORCH_AVAILABLE as VB_TORCH_AVAILABLE
-    except ImportError:
-        VB_TORCH_AVAILABLE = None
-except ImportError:
-    VB_TORCH_AVAILABLE = False
+VB_TORCH_AVAILABLE = True  # 旧兼容名
 
 # NPU/XPU/HPU后端适配器（统一多厂商加速器接口）
 try:
@@ -159,8 +140,6 @@ __all__ = [
     'quick_estimate',
 
     # VGPU全局启用器（一行启用虚空算力）
-    'vb_global',
-    'vb_autopatch',
 
     # NPU/XPU/HPU后端适配器（多厂商加速器统一接口）
     'DeviceBackend',

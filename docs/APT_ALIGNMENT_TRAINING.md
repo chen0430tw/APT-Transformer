@@ -104,7 +104,7 @@ python scripts/launch_apt_alignment.py
 
 ```bash
 # 完整流程
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --sft-data data/instructions.json \
     --prompts data/prompts.json \
     --owner-data data/owner_prompts.json \
@@ -112,13 +112,13 @@ python training/train_apt_alignment.py \
     --reasoning-data data/cot_examples.json
 
 # 只训练忠诚度
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --owner-data data/owner_prompts.json \
     --public-data data/public_prompts.json \
     --skip sft,dpo,grpo,storm
 
 # 暴风雨训练
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --reasoning-data data/cot_examples.json \
     --noise-ratio 0.4 \
     --noise-schedule cosine \
@@ -365,7 +365,7 @@ Storm (2 epochs) - 强化推理
 ### 忠诚度训练参数
 
 ```bash
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --owner-data data/owner_prompts.json \
     --public-data data/public_prompts.json \
     --owner-bonus 2.0 \        # 主人奖励加成
@@ -380,7 +380,7 @@ python training/train_apt_alignment.py \
 ### 暴风雨训练参数
 
 ```bash
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --reasoning-data data/cot_examples.json \
     --noise-ratio 0.3 \          # 噪音强度
     --noise-schedule cosine \    # 衰减策略
@@ -553,13 +553,13 @@ class CustomReward:
 
 ```bash
 # 先SFT+GRPO
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --sft-data data/instructions.json \
     --prompts data/prompts.json \
     --output-dir ./stage1
 
 # 再Loyalty+Storm (加载stage1模型)
-python training/train_apt_alignment.py \
+python examples/training_scripts/training/train_apt_alignment.py \
     --base-model ./stage1/grpo_model \
     --owner-data data/owner.json \
     --public-data data/public.json \

@@ -591,10 +591,10 @@ def on_batch_end(self, context):
 
 ```bash
 # 完整测试（需要 torch）
-python tests/test_plugin_system.py
+python tests/l3_product/test_plugin_system.py
 
 # 独立测试（不需要 torch）
-python tests/test_plugin_system_standalone.py
+python tests/l3_product/test_plugin_system_standalone.py
 ```
 
 ## Troubleshooting

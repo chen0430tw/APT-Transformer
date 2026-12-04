@@ -2,6 +2,9 @@
 # -*- coding: utf-8 -*-
 """Test HF model loading and generation on cluster"""
 
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..', '..')))  # 仓库根目录
+
 from apt.model.hf_compat.modeling_apt import APTForCausalLM
 from transformers import AutoTokenizer
 import torch

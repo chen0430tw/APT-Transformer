@@ -7,8 +7,8 @@ FastAPI-based REST API implementing endpoints for:
 - Checkpoint management (list, load, delete)
 
 🔮 Implementation based on preparation code from:
-- tests/test_trainer_complete.py:api_inference() (lines 421-458)
-- tests/test_trainer_complete.py:api_batch_inference() (lines 460-492)
+- tests/l0_kernel/test_trainer_complete.py:api_inference() (lines 421-458)
+- tests/l0_kernel/test_trainer_complete.py:api_batch_inference() (lines 460-492)
 - apt_model/training/gradient_monitor.py:export_for_webui() (lines 260-302)
 """
 

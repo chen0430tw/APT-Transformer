@@ -11,13 +11,13 @@ from torch.utils.data import TensorDataset, DataLoader
 # 添加路径
 sys.path.insert(0, '/home/user/APT-Transformer')
 
-from apt.apt_model.modeling.apt_model import (
+from apt_model.modeling.apt_model import (
     APTModel,
     APTModelConfiguration,
     DBCDAC_Optimizer,
     create_gradient_stabilizer_hook
 )
-from apt.apps.plugins.batch1.model_pruning_plugin import ModelPruningPlugin
+from legacy_plugins.batch1.model_pruning_plugin import ModelPruningPlugin
 
 
 def create_small_apt_config():

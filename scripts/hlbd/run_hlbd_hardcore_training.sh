@@ -71,7 +71,7 @@ echo "日志目录: logs/hlbd_hardcore_v2/"
 echo ""
 
 # 运行训练
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Hardcore_Full_V2.json \
     --output-dir models/hlbd_hardcore_v2 \
     --epochs 50 \

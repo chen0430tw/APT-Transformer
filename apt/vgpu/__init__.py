@@ -34,23 +34,32 @@ Virtual Blackwell特性：
 
 __version__ = '2.0.0-alpha'
 
-# 主要模块导出
+# 主要模块导出（实现见 apt.vgpu.runtime：LECaC 激活压缩 / Virtual VRAM 激活 offload / Virtual Blackwell FP8 GEMM）
 try:
     from apt.vgpu.runtime import (
-        VirtualBlackwellAdapter,
-        create_virtual_blackwell,
-        VGPUStack,
-        create_vgpu_stack,
-        VBOptimizedLinear,
+        LECACConfig,
+        LECACLinear,
+        VBConfigV64,
+        VirtualVRAMConfig,
+        apply_virtual_blackwell_v64,
         enable_vb_optimization,
+        fp8_supported,
+        replace_linear_with_lecac,
+        virtual_vram,
     )
-except (ImportError, OSError):
-    VirtualBlackwellAdapter = None
-    create_virtual_blackwell = None
-    VGPUStack = None
-    create_vgpu_stack = None
-    VBOptimizedLinear = None
+except ImportError as _e:  # 通常是没装 torch；明确告警而不是静默
+    import warnings as _w
+    _w.warn(f"apt.vgpu.runtime 不可用（{_e}），加速功能全部禁用", RuntimeWarning)
+    LECACConfig = None
+    LECACLinear = None
+    VBConfigV64 = None
+    VirtualVRAMConfig = None
+    apply_virtual_blackwell_v64 = None
     enable_vb_optimization = None
+    fp8_supported = None
+    replace_linear_with_lecac = None
+    virtual_vram = None
+
 try:
     from apt.vgpu.scheduler import (
         VGPUResourceEstimator,
@@ -60,31 +69,9 @@ except (ImportError, OSError):
     VGPUResourceEstimator = None
     quick_estimate = None
 
-# LECAC — 激活值量化存储（INT2 默认，显存降至 FP32 的 1/16）
-try:
-    from apt.vgpu.runtime.lecac import (
-        LECACConfig,
-        LECACLinear,
-        replace_linear_with_lecac,
-    )
-except (ImportError, OSError):
-    LECACConfig = None
-    LECACLinear = None
-    replace_linear_with_lecac = None
-
 __all__ = [
-    # Runtime
-    'VirtualBlackwellAdapter',
-    'create_virtual_blackwell',
-    'VGPUStack',
-    'create_vgpu_stack',
-    'VBOptimizedLinear',
-    'enable_vb_optimization',
-    # Scheduler
-    'VGPUResourceEstimator',
-    'quick_estimate',
-    # LECAC
-    'LECACConfig',
-    'LECACLinear',
-    'replace_linear_with_lecac',
+    'LECACConfig', 'LECACLinear', 'replace_linear_with_lecac',
+    'VirtualVRAMConfig', 'virtual_vram',
+    'VBConfigV64', 'apply_virtual_blackwell_v64', 'enable_vb_optimization', 'fp8_supported',
+    'VGPUResourceEstimator', 'quick_estimate',
 ]

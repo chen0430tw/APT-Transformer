@@ -29,13 +29,13 @@
 
 ```bash
 # 方式1: 直接运行
-python training/train_hlbd_playground.py --dataset HLBD_Hardcore_Full.json --epochs 100
+python examples/training_scripts/training/train_hlbd_playground.py --dataset HLBD_Hardcore_Full.json --epochs 100
 
 # 方式2: 统一启动器
 python training/train.py --backend playground --epochs 100
 
 # 自定义参数
-python training/train_hlbd_playground.py \
+python examples/training_scripts/training/train_hlbd_playground.py \
     --dataset HLBD_Hardcore_Full.json \
     --epochs 100 \
     --save-dir hlbd_playground \
@@ -179,7 +179,7 @@ az login  # Azure登录
 
 ```bash
 # 方式1: 直接提交
-python training/train_azure_ml.py \
+python examples/training_scripts/training/train_azure_ml.py \
     --subscription-id <YOUR_SUBSCRIPTION_ID> \
     --resource-group <YOUR_RESOURCE_GROUP> \
     --workspace-name <YOUR_WORKSPACE> \
@@ -196,7 +196,7 @@ python training/train.py --backend azure \
     --epochs 100
 
 # 超参数扫描
-python training/train_azure_ml.py \
+python examples/training_scripts/training/train_azure_ml.py \
     --subscription-id <ID> \
     --resource-group <RG> \
     --workspace-name <WS> \
@@ -258,7 +258,7 @@ pip install transformers datasets accelerate wandb
 
 ```bash
 # 方式1: 基础训练
-python training/train_hf_trainer.py \
+python examples/training_scripts/training/train_hf_trainer.py \
     --dataset HLBD_Hardcore_Full.json \
     --epochs 100 \
     --fp16
@@ -267,19 +267,19 @@ python training/train_hf_trainer.py \
 python training/train.py --backend huggingface --epochs 100
 
 # 启用Weights & Biases
-python training/train_hf_trainer.py \
+python examples/training_scripts/training/train_hf_trainer.py \
     --wandb \
     --wandb-project apt-hlbd-training \
     --epochs 100
 
 # 启用早停
-python training/train_hf_trainer.py \
+python examples/training_scripts/training/train_hf_trainer.py \
     --early-stopping \
     --early-stopping-patience 5 \
     --epochs 100
 
 # HuggingFace Trainer + DeepSpeed
-python training/train_hf_trainer.py \
+python examples/training_scripts/training/train_hf_trainer.py \
     --deepspeed ds_config.json \
     --fp16 \
     --epochs 100
@@ -312,7 +312,7 @@ TrainingArguments(
 export HF_HUB_TOKEN=<YOUR_TOKEN>
 
 # 训练并上传
-python training/train_hf_trainer.py --epochs 100
+python examples/training_scripts/training/train_hf_trainer.py --epochs 100
 # 模型会自动上传到 https://huggingface.co/apt-model-256d-6l
 ```
 
@@ -392,13 +392,13 @@ python training/train.py --backend huggingface --wandb --epochs 100
 
 ```bash
 # Playground
-python training/train_hlbd_playground.py --resume checkpoint_epoch_50.pt
+python examples/training_scripts/training/train_hlbd_playground.py --resume checkpoint_epoch_50.pt
 
 # DeepSpeed
 deepspeed train_deepspeed.py --load-checkpoint deepspeed_output/checkpoint_epoch_50
 
 # HuggingFace
-python training/train_hf_trainer.py --resume-from-checkpoint hf_output/checkpoint-500
+python examples/training_scripts/training/train_hf_trainer.py --resume-from-checkpoint hf_output/checkpoint-500
 ```
 
 ### Q3: 如何验证HLBD模型？

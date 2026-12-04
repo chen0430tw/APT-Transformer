@@ -19,7 +19,7 @@ fi
 # 2. 添加Weight Decay到HLBD脚本
 echo ""
 echo "2️⃣  修复Weight Decay..."
-echo "   (需要手动修改 tests/test_hlbd_quick_learning.py)"
+echo "   (需要手动修改 tests/l0_kernel/test_hlbd_quick_learning.py)"
 echo "   将第725行改为:"
 echo "   optimizer = optim.Adam(model.parameters(), lr=5e-5, weight_decay=0.01)"
 

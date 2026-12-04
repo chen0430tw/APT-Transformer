@@ -22,7 +22,7 @@ from typing import Optional, Dict, List
 import torch
 
 # 添加项目根目录到路径
-PROJECT_ROOT = Path(__file__).parent.parent.absolute()
+PROJECT_ROOT = Path(__file__).resolve().parents[3]  # 仓库根目录
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from apt_model.modeling.apt_model import APTModel, APTModelConfiguration

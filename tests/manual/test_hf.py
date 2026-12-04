@@ -23,7 +23,7 @@ import importlib.util
 from pathlib import Path
 
 # Add project path
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 # Track all bugs found (only for complete mode)
 BUGS = []
@@ -58,10 +58,10 @@ def test_tokenizer(checkpoint_path=None, import_method="direct"):
             from apt.model.hf_compat.tokenization_apt import APTTokenizer
         else:
             # Direct import from tokenization module
-            sys.path.insert(0, str(Path(__file__).parent / "apt" / "model" / "hf_compat"))
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat"))
             spec = importlib.util.spec_from_file_location(
                 "tokenization_apt",
-                Path(__file__).parent / "apt" / "model" / "hf_compat" / "tokenization_apt.py"
+                Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "tokenization_apt.py"
             )
             tokenization_module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(tokenization_module)
@@ -326,7 +326,7 @@ def test_model_structure():
 
     try:
         # Read model file directly
-        model_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "modeling_apt.py"
+        model_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "modeling_apt.py"
         with open(model_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -369,7 +369,7 @@ def test_config_structure():
 
     try:
         # Read config file directly
-        config_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "configs.py"
+        config_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "configs.py"
         with open(config_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -498,7 +498,7 @@ def test_2_hf_config_tie_word_embeddings():
     print("="*70)
 
     try:
-        config_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "configs.py"
+        config_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "configs.py"
         with open(config_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -531,7 +531,7 @@ def test_3_hf_config_defaults():
     issues = []
 
     try:
-        config_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "configs.py"
+        config_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "configs.py"
         with open(config_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -567,7 +567,7 @@ def test_4_modeling_methods():
     print("="*70)
 
     try:
-        model_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "modeling_apt.py"
+        model_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "modeling_apt.py"
         with open(model_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -611,7 +611,7 @@ def test_5_tokenizer():
     print("="*70)
 
     try:
-        tokenizer_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "tokenization_apt.py"
+        tokenizer_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "tokenization_apt.py"
         with open(tokenizer_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -652,7 +652,7 @@ def test_6_convert_checkpoint_keys():
     print("="*70)
 
     try:
-        convert_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "convert_checkpoint.py"
+        convert_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "convert_checkpoint.py"
         with open(convert_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -738,7 +738,7 @@ def test_8_autopoietic_plugin():
     print("="*70)
 
     try:
-        plugin_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "autopoietic_plugin.py"
+        plugin_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "autopoietic_plugin.py"
         with open(plugin_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -763,7 +763,7 @@ def test_9_generation_mixin():
     print("="*70)
 
     try:
-        model_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "modeling_apt.py"
+        model_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "modeling_apt.py"
         with open(model_file, 'r', encoding='utf-8') as f:
             content = f.read()
 
@@ -792,7 +792,7 @@ def test_10_post_init():
     print("="*70)
 
     try:
-        model_file = Path(__file__).parent / "apt" / "model" / "hf_compat" / "modeling_apt.py"
+        model_file = Path(__file__).resolve().parents[2] / "apt" / "model" / "hf_compat" / "modeling_apt.py"
         with open(model_file, 'r', encoding='utf-8') as f:
             content = f.read()
 

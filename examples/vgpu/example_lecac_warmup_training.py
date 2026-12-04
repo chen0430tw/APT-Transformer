@@ -5,6 +5,9 @@ LECaC Soft Warmup 训练示例
 演示如何在训练中使用Alpha Compensation Warmup解决低学习率不稳定问题
 """
 
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..', '..')))  # 仓库根目录
+
 import torch
 import torch.nn as nn
 from torch.optim import AdamW

@@ -18,9 +18,12 @@ if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))  # 仓库根目录
+
 import torch
 import torch.nn as nn
-from random_projection_kernel import (
+from apt.vgpu.runtime.random_projection_kernel import (
     RandomProjectionKernel,
     ProjectionKernelConfig,
     CompActLinear,

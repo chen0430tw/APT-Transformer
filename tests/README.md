@@ -46,17 +46,17 @@ pytest tests/
 
 ### 运行快速冒烟测试
 ```bash
-pytest tests/test_smoke.py -v
+pytest tests/l0_kernel/test_smoke.py -v
 ```
 
 ### 运行特定测试
 ```bash
-pytest tests/test_plugin_system.py -v
+pytest tests/l3_product/test_plugin_system.py -v
 ```
 
 ### 运行特定测试函数
 ```bash
-pytest tests/test_compression_plugin.py::test_dbc_training -v
+pytest tests/l1_performance/test_compression_plugin.py::test_dbc_training -v
 ```
 
 ### 运行测试并显示覆盖率
@@ -124,12 +124,12 @@ def test_model_forward_pass():
 
 ### 显示print输出
 ```bash
-pytest tests/test_plugin_system.py -s
+pytest tests/l3_product/test_plugin_system.py -s
 ```
 
 ### 进入调试器
 ```bash
-pytest tests/test_plugin_system.py --pdb
+pytest tests/l3_product/test_plugin_system.py --pdb
 ```
 
 ### 只运行失败的测试

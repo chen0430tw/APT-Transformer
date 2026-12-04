@@ -4,7 +4,7 @@ import sys
 import os
 # 添加APT-Transformer到路径
 script_dir = os.path.dirname(os.path.abspath(__file__))
-apt_path = os.path.join(script_dir, 'APT-Transformer')
+apt_path = os.path.abspath(os.path.join(script_dir, '..', '..'))  # 仓库根目录
 if apt_path not in sys.path:
     sys.path.insert(0, apt_path)
 

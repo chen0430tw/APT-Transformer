@@ -1,160 +1,53 @@
-#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-Virtual GPU Runtime (Virtual Blackwell)
+apt.vgpu.runtime — 训练加速（2026-12-04 重写，每个开关都对应真实机制）
 
-虚拟GPU运行时环境：
-- VirtualGPU: 虚拟GPU抽象
-- GPU context management
-- Device initialization
-- Runtime configuration
-- Virtual Blackwell adapter
-- VGPU stack technology
+* LECaC          （lecac.py）        Linear 输入按组量化并按位打包后保存给 backward：省激活显存
+* Virtual VRAM   （virtual_vram.py） autograd 保存的激活异步无损 offload 到 CPU pinned 内存：省激活显存
+* Virtual Blackwell（vb_integration.py）Linear 前向 GEMM 走真 FP8（sm89+，H100/H200）：提速
+* 三者共用 accel_linear.py 的 autograd Function，可任意组合。
+
+旧版实现（整张量 INT2、从不 offload 的 v1.x、无低精度计算的 VB v6.4）及 vgpu_stack / vb_global /
+CompAct / real_blackwell 等模块已移至 archived/vgpu_legacy/。
 """
-
-# Virtual Blackwell Core
-try:
-    from apt.vgpu.runtime.virtual_blackwell_adapter import (
-        VirtualBlackwellAdapter,
-        create_virtual_blackwell,
-    )
-except (ImportError, OSError):
-    VirtualBlackwellAdapter = None
-    create_virtual_blackwell = None
-try:
-    from apt.vgpu.runtime.vb_global import VBGlobalConfig
-except (ImportError, OSError):
-    VBGlobalConfig = None
-try:
-    from apt.vgpu.runtime.vb_integration import (
-        VBOptimizedLinear,
-        VBModelWrapper,
-        enable_vb_optimization,
-    )
-except (ImportError, OSError):
-    VBOptimizedLinear = None
-    VBModelWrapper = None
-    enable_vb_optimization = None
-try:
-    from apt.vgpu.runtime.vb_autopatch import VBAutoPatcher
-except (ImportError, OSError):
-    VBAutoPatcher = None
-
-# VGPU Stack Technology
-try:
-    from apt.vgpu.runtime.vgpu_stack import (
-        VGPUStack,
-        VGPULevel,
-        VGPUStackLinear,
-        create_vgpu_stack,
-    )
-except (ImportError, OSError):
-    VGPUStack = None
-    VGPULevel = None
-    VGPUStackLinear = None
-    create_vgpu_stack = None
-
-# Random Projection Kernel (CompAct Optimization)
-try:
-    from apt.vgpu.runtime.random_projection_kernel import (
-        RandomProjectionKernel,
-        ProjectionKernelConfig,
-        CompActLinear,
-        compact_act_forward,
-        estimate_memory,
-    )
-except (ImportError, OSError):
-    RandomProjectionKernel = None
-    ProjectionKernelConfig = None
-    CompActLinear = None
-    compact_act_forward = None
-    estimate_memory = None
-
-try:
-    from apt.vgpu.runtime.vb_compact_integration import (
-        VBCompActManager,
-        VBCompActConfig,
-        VBCompActLinear,
-        replace_linear_with_vb_compact,
-    )
-except (ImportError, OSError):
-    VBCompActManager = None
-    VBCompActConfig = None
-    VBCompActLinear = None
-    replace_linear_with_vb_compact = None
-
-# Random Projection Kernel - Tiered Storage
-try:
-    from apt.vgpu.runtime.compact_tiered_storage import (
-        TieredProjectionKernel,
-        TieredStorageConfig,
-        estimate_tiered_memory,
-    )
-except (ImportError, OSError):
-    TieredProjectionKernel = None
-    TieredStorageConfig = None
-    estimate_tiered_memory = None
-
-# LECAC — 激活值量化存储（INT2 默认）
-try:
-    from apt.vgpu.runtime.lecac import (
-        quantize_int2_symmetric,
-        dequantize_int2_symmetric,
-        quantize_int4_symmetric,
-        dequantize_int4_symmetric,
-        LECACLinearFunction,
-        OrthogonalLECACLinearFunction,
-        LECACConfig,
-        LECACLinear,
-        replace_linear_with_lecac,
-    )
-except (ImportError, OSError):
-    quantize_int2_symmetric = None
-    dequantize_int2_symmetric = None
-    quantize_int4_symmetric = None
-    dequantize_int4_symmetric = None
-    LECACLinearFunction = None
-    OrthogonalLECACLinearFunction = None
-    LECACConfig = None
-    LECACLinear = None
-    replace_linear_with_lecac = None
+from apt.vgpu.runtime.accel_linear import (
+    FP8State,
+    QuantSpec,
+    accel_linear,
+    fp8_supported,
+    get_accel_perf_stats,
+    reset_accel_perf_stats,
+)
+from apt.vgpu.runtime.lecac import (
+    LECACConfig,
+    LECACLinear,
+    get_lecac_perf_stats,
+    lecac_diag_report,
+    replace_linear_with_lecac,
+    reset_lecac_perf_stats,
+)
+from apt.vgpu.runtime.lecac_warmup import LECACAlphaScheduler, update_lecac_alpha
+from apt.vgpu.runtime.vb_integration import (
+    VBConfigV64,
+    VBOptimizedLinearV64,
+    apply_virtual_blackwell_v64,
+    enable_vb_optimization,
+    vb_stats_summary,
+)
+from apt.vgpu.runtime.virtual_vram import (
+    VirtualVRAMConfig,
+    get_vram_perf_stats,
+    reset_vram_perf_stats,
+    virtual_vram,
+)
 
 __all__ = [
-    # Virtual Blackwell
-    'VirtualBlackwellAdapter',
-    'create_virtual_blackwell',
-    'VBGlobalConfig',
-    'VBOptimizedLinear',
-    'VBModelWrapper',
-    'enable_vb_optimization',
-    'VBAutoPatcher',
-    # VGPU Stack
-    'VGPUStack',
-    'VGPULevel',
-    'VGPUStackLinear',
-    'create_vgpu_stack',
-    # Random Projection Kernel (CompAct)
-    'RandomProjectionKernel',
-    'ProjectionKernelConfig',
-    'CompActLinear',
-    'compact_act_forward',
-    'estimate_memory',
-    'VBCompActManager',
-    'VBCompActConfig',
-    'VBCompActLinear',
-    'replace_linear_with_vb_compact',
-    # Tiered Storage
-    'TieredProjectionKernel',
-    'TieredStorageConfig',
-    'estimate_tiered_memory',
-    # LECAC (INT2 默认激活值量化)
-    'quantize_int2_symmetric',
-    'dequantize_int2_symmetric',
-    'quantize_int4_symmetric',
-    'dequantize_int4_symmetric',
-    'LECACLinearFunction',
-    'OrthogonalLECACLinearFunction',
-    'LECACConfig',
-    'LECACLinear',
-    'replace_linear_with_lecac',
+    "FP8State", "QuantSpec", "accel_linear", "fp8_supported",
+    "get_accel_perf_stats", "reset_accel_perf_stats",
+    "LECACConfig", "LECACLinear", "replace_linear_with_lecac",
+    "get_lecac_perf_stats", "reset_lecac_perf_stats", "lecac_diag_report",
+    "LECACAlphaScheduler", "update_lecac_alpha",
+    "VBConfigV64", "VBOptimizedLinearV64", "apply_virtual_blackwell_v64",
+    "enable_vb_optimization", "vb_stats_summary",
+    "VirtualVRAMConfig", "virtual_vram", "get_vram_perf_stats", "reset_vram_perf_stats",
 ]

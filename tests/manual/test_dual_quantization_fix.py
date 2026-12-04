@@ -3,6 +3,9 @@
 Virtual VRAM v1.6 双重量化修复测试
 验证LECaC量化与VRAM量化的互斥机制
 """
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..', '..')))  # 仓库根目录
+
 import sys
 import torch
 import torch.nn as nn

@@ -61,7 +61,7 @@ python3 launch_hlbd_modular_training.py
 ### 方式2: 直接调用训练脚本
 
 ```bash
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets data/HLBD_Full_V2.json data/HLBD_Hardcore_Full_V2.json \
     --epochs 50 \
     --save-dir hlbd_modular
@@ -71,13 +71,13 @@ python3 training/train_hlbd_playground.py \
 
 ```bash
 # 更多epochs
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets data/HLBD_Full_V2.json data/HLBD_Hardcore_Full_V2.json \
     --epochs 100 \
     --save-interval 20
 
 # 更小batch size（如果GPU内存不足）
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets data/HLBD_Full_V2.json data/HLBD_Hardcore_Full_V2.json \
     --batch-size 8
 ```
@@ -170,7 +170,7 @@ python3 tools/generate_hlbd_hardcore_v2.py
 
 ### Q: GPU内存不足？
 
-编辑`training/train_hlbd_playground.py`，修改：
+编辑`examples/training_scripts/training/train_hlbd_playground.py`，修改：
 
 ```python
 class PlaygroundConfig:
@@ -183,7 +183,7 @@ class PlaygroundConfig:
 
 ```bash
 # 仍然支持！向后兼容
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Full_V2.json \
     --epochs 50
 ```
@@ -191,7 +191,7 @@ python3 training/train_hlbd_playground.py \
 ### Q: 想添加自定义数据集？
 
 ```bash
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets \
         data/HLBD_Full_V2.json \
         data/HLBD_Hardcore_Full_V2.json \

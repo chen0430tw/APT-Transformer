@@ -1,8 +1,8 @@
 # 晶创25 (Nano 5) HPC集群完整介绍
 
-> **文档版本**: v1.2
-> **更新日期**: 2026-02-25
-> **更新内容**: 添加SSH连接配置问题解决方案 + 100步测试验证结果（无NaN）
+> **文档版本**: v1.4
+> **更新日期**: 2026-05-07
+> **更新内容**: 补全三级测试策略（登录节点/dev分区/normal）；/tmp 禁止用作 workspace；半夜侥幸不算规则；**实测登录节点 ~35 min 硬 kill**（VOD 项目 2026-05-06 两次独立验证，无 dmesg trace，整个 process group SIGKILL）
 > **集群**: 晶创25 (Nano 5)
 > **所属**: 国家高速网络与计算中心 (NCHC)
 > **位置**: 台湾台中
@@ -414,6 +414,41 @@ QOS: normal
 - ❌ **禁止**: 预计 >15 分钟的任务必须提交到计算节点
 - ✅ **推荐**: 即使短测试，也建议优先使用计算节点（避免影响其他用户）
 
+#### 🚨 实测：登录节点 ~35 分钟硬 kill（无 dmesg trace）
+
+**实测验证** (2026-05-06，cbi-lgn01)：登录节点的"<15 分钟"政策不是建议是**硬规则**，违反后会被静默 SIGKILL。VOD 项目两次独立 5000 epoch 训练同 setup 都死在 ~35-37 分钟：
+
+| run | 启动 | 死亡 | 时长 | 死前 ep |
+|-----|------|------|------|---------|
+| v8 main 5k | 13:06 | 13:35–13:41 | ~35 分钟 | ~3500/5000 |
+| B long watchdog | 19:34 | 20:11 | ~37 分钟 | 3225/5000 |
+
+**死亡特征**：
+- 无 traceback、无 OOM trace（`dmesg` 里搜不到本 user UID）
+- `setsid + nohup + disown` 防 SSH disconnect 防不住——**整个 process group 一起 SIGKILL**
+- watchdog bash 跟 train python 同时被干掉，没机会写 postmortem
+- cbi-lgn01 cgroup `memory.max` 显示 `9223372036854771712`（unlimited），**所以不是 cgroup OOM**
+- 真因 = 登录节点系统/admin 长进程 watchdog（不写 dmesg 的 system policy SIGKILL）
+
+**生产规则**：
+- 登录节点单进程**绝对不超过 35 分钟**（建议 buffer 到 30 分钟）
+- 长 run 必须**带 checkpoint + resume**（即使预计跑得完，万一被撞 ckpt 救命）
+- 5000 ep 大模型在登录节点跑必须**降 ep / 加加速 / 或上 dev 分区**
+- VOD 项目用 v9 static-T fold 把 5000 ep 从 ~50 min → ~12 min 进 budget 内
+
+**checkpoint resume pattern**（VOD 项目验证可用）：
+```python
+# 训练 script 加 --checkpoint-dir + --checkpoint-every + --resume
+# 死亡后 ckpt 还在 /work/twsuday816/<proj>/runs/<ckpt_dir>/v8_latest.pt
+# 重启时 --resume 路径，cosine LR / EMA stats / opt state 全恢复
+```
+
+**如何确认是 35min hard kill 而不是 OOM/leak**：
+- `dmesg -T | grep -iE 'oom|kill' | grep <自己 UID>` —— 找不到自己的 UID
+- watchdog `/proc/<pid>/status` 死前 RSS 平稳（无 spike）
+- `cat /sys/fs/cgroup/memory.max` 显示 unlimited（登录节点没 cgroup memory limit）
+- 死亡时间 mod 35-37 min 整数倍（多次重跑同时间死）
+
 #### ⚠️ 登录节点环境配置（必须）
 
 **重要**: 登录节点不会自动加载任何模块，使用前必须手动配置环境。
@@ -470,6 +505,41 @@ python3 apt/trainops/scripts/pretrain_quickcook.py \
   --batch-size 8
 ```
 
+#### ✅ 测试策略：登录节点 smoke test vs 计算节点完整实验（2026-04-07）
+
+**核心原则**：中间那种"跑 100 步验证一下"既不如 5 步 smoke test 快，又不如完整实验有意义，**直接省掉**。
+
+| 场景 | 去哪跑 | 原因 |
+|------|--------|------|
+| 验证代码不崩（5-10 步） | 登录节点 | 免费免排队，<15 CPU 分钟 |
+| 功能验证/中规模调试（>30 CPU 分钟） | **dev 分区** sbatch | 官方指定测试分区，不占 normal 配额 |
+| 完整实验（20000 步） | normal / normal2 sbatch | 独占 GPU，结果有参考价值 |
+| "100 步验证" | ❌ 哪里都不用跑 | 既不如 smoke test 快，又不如完整跑有意义 |
+
+**⚠️ 实测数据与官方上限的关系**：
+
+| 时间 | 时段 | 结果 |
+|------|------|------|
+| 2026-04-07 凌晨 | 半夜 | ~22 分钟，未被 kill |
+| 2026-04-07 上午 | 工作日 | ~22 分钟，未被 kill |
+
+实测两次 22 分钟均未被终止，但样本量不足，执行有延迟/随机性。**官方硬限仍为 15 CPU 分钟，不能以实测结果作为安全依据。**
+
+**登录节点后台启动**（长时间训练用 `setsid`，不要用 `nohup ... &`）：
+```bash
+# ✅ 正确：setsid 让进程脱离 SSH 会话，wsl ssh 不会返回 exit 255
+setsid bash /work/twsuday816/run_script.sh > /work/twsuday816/run.log 2>&1 &
+
+# ❌ 错误：nohup ... & 通过 wsl ssh 执行会返回 exit 255
+nohup bash run.sh > run.log 2>&1 &
+```
+
+**torch.compile 缓存陷阱**：修改 autograd.Function / nn.Module 代码后，重跑仍报旧错，先清 Dynamo 缓存再排查：
+```bash
+rm -rf ~/.cache/torch/dynamo /tmp/torchinductor_twsuday816
+```
+原因：torch.compile 把编译好的图缓存在 `~/.cache/torch/dynamo`，代码改了但缓存 key 未失效时会继续使用旧图。
+
 #### ❌ 登录节点长时间运行任务
 
 ```
@@ -485,13 +555,17 @@ python3 apt/trainops/scripts/pretrain_quickcook.py \
   - GPU使用监控
 
 正确做法:
-  # 短测试 (<15分钟): 可在登录节点直接运行
+  # 短测试 (<15 CPU 分钟): 可在登录节点直接运行
   python test_quick.py --max-steps 10
 
-  # 长任务 (>15分钟): 必须提交到计算节点
-  sbatch job_script.sh  # 提交到计算节点
-  srun --pty bash      # 交互式计算节点会话
+  # 中等测试 (>30 CPU 分钟): 提交到 dev 分区
+  sbatch --partition=dev job_script.sh
+
+  # 正式训练: 提交到 normal / normal2
+  sbatch --partition=normal job_script.sh
 ```
+
+**⚠️ `/tmp` 禁止用作 workspace**：`/tmp` 随时会被清理，不留警告。所有脚本、数据、日志必须放 `/work/twsuday816/`。
 
 #### 2. 频繁查看队列
 ```

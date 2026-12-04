@@ -289,7 +289,7 @@ def build_command(mode):
 
     cmd = [
         sys.executable,
-        "training/train_apt_alignment.py"
+        str(PROJECT_ROOT / "examples" / "training_scripts" / "training" / "train_apt_alignment.py")
     ]
 
     # 数据集目录

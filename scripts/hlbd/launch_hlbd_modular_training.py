@@ -115,7 +115,7 @@ def main():
     # 构建训练命令
     cmd = [
         sys.executable,
-        'training/train_hlbd_playground.py',
+        'examples/training_scripts/training/train_hlbd_playground.py',
         '--datasets',
         'data/HLBD_Full_V2.json',
         'data/HLBD_Hardcore_Full_V2.json',

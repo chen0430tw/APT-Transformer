@@ -338,7 +338,7 @@ watch -n 1 nvidia-smi
 - [RunPod文档](https://docs.runpod.io/)
 - [APT-Transformer仓库](https://github.com/chen0430tw/APT-Transformer)
 - [LECaC Alpha Warmup文档](../QUICKSTART_WARMUP.md)
-- [NaN调试清单](../DEBUG_NAN_CHECKLIST.md)
+- [NaN调试清单](notes/DEBUG_NAN_CHECKLIST.md)
 
 ---
 

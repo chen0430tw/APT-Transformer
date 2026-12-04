@@ -29,7 +29,7 @@
 python3 scripts/hlbd/launch_hlbd_modular_training.py
 
 # 或直接调用
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --datasets data/HLBD_Full_V2.json data/HLBD_Hardcore_Full_V2.json \
     --epochs 50
 ```
@@ -39,7 +39,7 @@ python3 training/train_hlbd_playground.py \
 只训练一个数据集：
 
 ```bash
-python3 training/train_hlbd_playground.py \
+python3 examples/training_scripts/training/train_hlbd_playground.py \
     --dataset data/HLBD_Hardcore_Full_V2.json \
     --epochs 50
 ```

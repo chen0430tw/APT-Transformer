@@ -1,3 +1,5 @@
+> ⚠️ 本文描述的是 2026-12-04 前的旧实现，相关代码已归档到 `archived/vgpu_legacy/`。现行实现见 [ACCELERATION.md](ACCELERATION.md)。
+
 # 虚拟Blackwell快速启动指南
 
 ## 🚀 5分钟开始训练

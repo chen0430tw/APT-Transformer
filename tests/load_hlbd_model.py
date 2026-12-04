@@ -61,7 +61,7 @@ def main():
             print(f"\n❌ 未找到已保存的模型！")
             print(f"   保存目录: {save_dir}")
             print(f"\n请先运行训练脚本:")
-            print(f"   python tests/test_hlbd_quick_learning.py")
+            print(f"   python tests/l0_kernel/test_hlbd_quick_learning.py")
             return 1
 
         print(f"\n使用最新的模型: {os.path.basename(model_path)}")

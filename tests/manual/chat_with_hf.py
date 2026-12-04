@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Test chat with HF-formatted APT model (non-interactive)"""
+"""Simple interactive chat with HF-formatted APT model"""
 
 import sys
 import os
@@ -14,9 +14,10 @@ if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from apt.model.hf_compat.modeling_apt import APTForCausalLM
+from transformers import GenerationConfig
 
 
 class SimpleCharTokenizer:
@@ -114,18 +115,20 @@ def load_tokenizer_from_checkpoint(checkpoint_path: str):
     return tokenizer
 
 
-def test_chat():
-    """Test chat functionality with predefined inputs"""
+def chat_hf_model(model_path: str = "archived/outputs/test_output/hf_model_test",
+                  checkpoint_path: str = "tests/saved_models/hlbd_model_20251222_034732.pt"):
+    """
+    Interactive chat with HF-formatted APT model
 
+    Args:
+        model_path: HF model directory path
+        checkpoint_path: Original checkpoint path (for loading tokenizer)
+    """
     print("=" * 70)
-    print("Testing HF APT Model Chat Functionality")
+    print(f"Loading model: {model_path}")
     print("=" * 70)
-
-    model_path = "test_output/hf_model_test"
-    checkpoint_path = "tests/saved_models/hlbd_model_20251222_034732.pt"
 
     # Load model
-    print(f"\nLoading model: {model_path}")
     try:
         model = APTForCausalLM.from_pretrained(model_path)
         model.eval()
@@ -140,7 +143,7 @@ def test_chat():
         traceback.print_exc()
         return
 
-    # Load tokenizer
+    # Load tokenizer from checkpoint
     print("\n" + "=" * 70)
     try:
         tokenizer = load_tokenizer_from_checkpoint(checkpoint_path)
@@ -150,27 +153,33 @@ def test_chat():
         traceback.print_exc()
         return
 
-    # Test cases
-    test_inputs = [
-        "[EMOJI] ❤️",
-        "[EN] I love you",
-        "[PY] wǒ ài nǐ",
-        "[JP] 愛してる",
-        "[KR] 사랑해",
-    ]
-
     print("\n" + "=" * 70)
-    print("Running Tests")
+    print("Chat mode started (type 'quit' or 'exit' to exit)")
+    print("Try: [EMOJI] ❤️ or [EN] I love you or [PY] wǒ ài nǐ")
     print("=" * 70)
 
-    for i, user_input in enumerate(test_inputs, 1):
-        print(f"\n[Test {i}/{len(test_inputs)}]")
-        print(f"Input: {user_input}")
+    # Chat history
+    history = []
 
+    while True:
         try:
+            # Get user input
+            user_input = input("\nYou: ").strip()
+
+            # Check exit commands
+            if user_input.lower() in ['quit', 'exit', 'q']:
+                print("\nGoodbye!")
+                break
+
+            if not user_input:
+                print("Please enter something...")
+                continue
+
             # Encode user input
             input_ids = tokenizer.encode(user_input, return_tensors='pt')
             input_ids = input_ids.to(device)
+
+            print("\nAI: ", end="", flush=True)
 
             # Generate response
             with torch.no_grad():
@@ -186,24 +195,37 @@ def test_chat():
 
             # Decode generated text
             generated_text = tokenizer.decode(output[0], skip_special_tokens=True)
+            print(generated_text)
 
-            # Remove input from output (show only generated part)
-            input_text = tokenizer.decode(input_ids[0], skip_special_tokens=True)
-            if generated_text.startswith(input_text):
-                generated_text = generated_text[len(input_text):]
+            # Show some debug info
+            print(f"\n[Debug: Generated {output.shape[1] - input_ids.shape[1]} new tokens]")
 
-            print(f"Output: {generated_text}")
-            print(f"[Generated {output.shape[1] - input_ids.shape[1]} new tokens]")
-
+        except KeyboardInterrupt:
+            print("\n\nInterrupted by user")
+            break
         except Exception as e:
-            print(f"[ERROR] Generation failed: {e}")
+            print(f"\n[ERROR] {e}")
             import traceback
             traceback.print_exc()
 
-    print("\n" + "=" * 70)
-    print("Test Complete")
-    print("=" * 70)
-
 
 if __name__ == "__main__":
-    test_chat()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Chat with HF-formatted APT model")
+    parser.add_argument(
+        "--model-path",
+        type=str,
+        default="archived/outputs/test_output/hf_model_test",
+        help="HF model directory path"
+    )
+    parser.add_argument(
+        "--checkpoint-path",
+        type=str,
+        default="tests/saved_models/hlbd_model_20251222_034732.pt",
+        help="Original checkpoint path (for loading tokenizer)"
+    )
+
+    args = parser.parse_args()
+
+    chat_hf_model(args.model_path, args.checkpoint_path)

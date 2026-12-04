@@ -277,7 +277,7 @@ Step X: Loss=nan
 
 1. 检查 `docs/QUICKSTART_WARMUP.md`
 2. 检查 `docs/VRAM_OPTIMIZATION_GUIDE.md`
-3. 查看示例：`example_lecac_warmup_training.py`
+3. 查看示例：`examples/vgpu/example_lecac_warmup_training.py`
 
 ---
 

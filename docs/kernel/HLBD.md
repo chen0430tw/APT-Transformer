@@ -169,7 +169,7 @@ HLBD训练能让模型学会：
 
 ```bash
 # 运行HLBD快速学习测试（500 epochs）
-python tests/test_hlbd_quick_learning.py
+python tests/l0_kernel/test_hlbd_quick_learning.py
 ```
 
 该测试展示：
@@ -252,7 +252,7 @@ concept_results = evaluator.evaluate_concept_completion(num_samples=5)
 - **数据集文件**: `apt_model/分层语言启蒙数据集.txt`
 - **适配器模块**: `apt_model/data/hlbd/hlbd_adapter.py`
 - **训练脚本**: `apt_model/data/hlbd/hlbd.py`
-- **快速测试**: `tests/test_hlbd_quick_learning.py`
+- **快速测试**: `tests/l0_kernel/test_hlbd_quick_learning.py`
 
 ## ⚙️ 命令行参数完整列表
 

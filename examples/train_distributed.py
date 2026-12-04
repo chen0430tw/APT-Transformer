@@ -6,7 +6,7 @@ PyTorch DDP (DistributedDataParallel) training with multi-GPU support.
 🔮 Implementation based on preparation code from:
 - apt_model/training/gradient_monitor.py:sync_gradients_distributed() (lines 355-380)
 - apt_model/training/gradient_monitor.py:aggregate_anomalies_distributed() (lines 382-395)
-- tests/test_trainer_complete.py:TestDistributedReadiness (lines 499-593)
+- tests/l0_kernel/test_trainer_complete.py:TestDistributedReadiness (lines 499-593)
 
 Features:
 - Multi-GPU training with DDP

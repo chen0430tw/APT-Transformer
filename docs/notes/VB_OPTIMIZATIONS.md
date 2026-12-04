@@ -1,3 +1,5 @@
+> ⚠️ 本文描述的是 2026-12-04 前的旧实现，相关代码已归档到 `archived/vgpu_legacy/`。现行实现见 [ACCELERATION.md](../performance/ACCELERATION.md)。
+
 # Virtual Blackwell 性能优化总结
 
 ## 优化清单
