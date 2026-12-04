@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><title>APT 训练实时 3D 地形</title>
+<script src="plotly.min.js"></script>
+<style>
+  body{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:12px;background:#0f1115;color:#e6e6e6}
+  h3{margin:4px 0 2px}
+  .sub{color:#9aa3ad;font-size:13px;margin-bottom:8px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .cell{flex:1 1 560px;min-width:0;height:min(62vh,600px);background:#161a21;border-radius:8px}
+  .bottom{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:stretch}
+  #curve{flex:2 1 520px;min-width:0;height:240px;background:#161a21;border-radius:8px}
+  .panel{flex:1 1 300px;min-width:0;background:#161a21;border-radius:8px;padding:12px;font-size:14px}
+  .panel input[type=range]{width:100%}
+  .big{font-size:28px;font-weight:600}
+  .muted{color:#9aa3ad}
+  button{background:#2b3240;color:#e6e6e6;border:1px solid #3a4352;border-radius:6px;padding:4px 12px;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  #err{color:#ff8080}
+</style></head><body>
+<h3 id="title">APT 训练实时 3D 地形</h3>
+<div class="sub">左：以<b>当前</b>参数为中心的 filter-normalized 随机方向切面（固定种子，帧间可比）。
+右：到目前为止训练轨迹的前两个主成分平面，红线是每个 checkpoint 的真实位置与探针 loss，原点 = 当前参数。
+拖动旋转、滚轮缩放，视角在更新时保持。</div>
+<div class="row"><div id="rnd" class="cell"></div><div id="trj" class="cell"></div></div>
+<div class="bottom">
+  <div id="curve"></div>
+  <div class="panel">
+    <div class="muted">当前帧</div>
+    <div class="big" id="fstep">—</div>
+    <div>探针 loss <b id="floss">—</b> <span class="muted" id="fsecs"></span></div>
+    <div style="margin:10px 0 4px"><input type="range" id="slider" min="0" max="0" value="0" disabled></div>
+    <label><input type="checkbox" id="follow" checked> 跟随最新帧</label>
+    <button id="play" disabled>▶ 回放</button>
+    <div class="muted" style="margin-top:10px" id="status">连接中…</div>
+    <div id="err"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let S = null, cur = -1, playing = null, lastLen = 0, lastCurve = 0;
+const CFG = {responsive:true, displaylogo:false};
+const dark = {paper_bgcolor:'#161a21', plot_bgcolor:'#161a21', font:{color:'#d8dde3'}};
+const ax3 = t => ({title:t, gridcolor:'#2c3340', zerolinecolor:'#3a4352', backgroundcolor:'#161a21', showbackground:true});
+
+function clipZ(Z, hi){ return Z.map(r => r.map(x => (x === null || !isFinite(x)) ? null : Math.min(x, hi))); }
+function pct(Z, q){ const v = Z.flat().filter(x => x !== null && isFinite(x)).sort((a,b)=>a-b);
+  return v.length ? v[Math.min(v.length-1, Math.floor(v.length*q))] : 1; }
+function zRange(key){ // 所有帧共用 z 范围，盆地加深的过程才看得出来
+  let lo = Infinity, hi = -Infinity;
+  for (const f of S.frames){ const s = f[key]; if (!s) continue;
+    const v = s.loss.flat().filter(x => x !== null && isFinite(x));
+    lo = Math.min(lo, ...v); hi = Math.max(hi, pct(s.loss, 0.95)); }
+  return isFinite(lo) ? [lo - 0.05*(hi-lo), hi] : null;
+}
+function surf(s, zr){ return {type:'surface', x:s.alpha, y:s.beta, z:clipZ(s.loss, zr ? zr[1] : Infinity),
+  colorscale:'Viridis', cmin: zr ? zr[0] : undefined, cmax: zr ? zr[1] : undefined, showscale:false, opacity:0.92,
+  contours:{z:{show:true, usecolormap:true, project:{z:true}}}, hovertemplate:'(%{x:.2f}, %{y:.2f})<br>loss %{z:.3f}<extra></extra>'}; }
+function lay(title, xt, yt, zr){ return Object.assign({}, dark, {title:{text:title, font:{size:14}}, uirevision:'keep',
+  margin:{l:0, r:0, t:36, b:0}, showlegend:false,
+  scene:{xaxis:ax3(xt), yaxis:ax3(yt), zaxis:Object.assign(ax3('loss'), zr ? {range:zr} : {}),
+         camera:{eye:{x:1.5, y:-1.5, z:0.9}}, aspectmode:'cube'}}); }
+
+function draw(i){
+  if (!S || !S.frames.length) return;
+  cur = i; const f = S.frames[i];
+  $('slider').value = i;
+  $('fstep').textContent = 'step ' + f.step;
+  $('floss').textContent = f.loss === null ? 'NaN' : f.loss.toFixed(4);
+  $('fsecs').textContent = `（第 ${i+1}/${S.frames.length} 帧，计算 ${f.secs}s）`;
+  const zr = zRange('random');
+  Plotly.react('rnd', [surf(f.random, zr), {type:'scatter3d', mode:'markers', x:[0], y:[0], z:[f.loss],
+      marker:{color:'#ff4d4d', size:5}, hovertemplate:'当前参数 step '+f.step+'<br>loss %{z:.3f}<extra></extra>'}],
+    lay(`随机方向切面 · step ${f.step}`, 'α', 'β', zr), CFG);
+  if (f.trajectory){
+    const t = f.trajectory, P = t.path, ev = t.explained_variance, zt = zRange('trajectory');
+    Plotly.react('trj', [surf(t, zt), {type:'scatter3d', mode:'lines+markers', x:P.map(p=>p.alpha), y:P.map(p=>p.beta),
+        z:P.map(p=>p.loss), text:P.map(p=>'step '+p.step), line:{color:'#ff4d4d', width:6},
+        marker:{size:3, color:'#ff4d4d'}, hovertemplate:'%{text}<br>loss %{z:.3f}<extra></extra>'}],
+      lay(`轨迹 PCA 平面 · PC1 ${(ev[0]*100).toFixed(0)}% / PC2 ${(ev[1]*100).toFixed(0)}%`, 'PC1', 'PC2', zt), CFG);
+  } else {
+    Plotly.react('trj', [], Object.assign({}, dark, {title:{text:'轨迹平面：至少需要 3 个 checkpoint', font:{size:14}},
+      xaxis:{visible:false}, yaxis:{visible:false}}), CFG);
+  }
+  drawCurve();
+}
+function drawCurve(){
+  const C = S.curve, f = cur >= 0 ? S.frames[cur] : null;
+  const tr = [{x:C.map(c=>c.step), y:C.map(c=>c.loss), mode:'lines+markers', line:{color:'#5cc8ff'},
+               marker:{size:4}, hovertemplate:'step %{x}<br>loss %{y:.4f}<extra></extra>'}];
+  if (f) tr.push({x:[f.step], y:[f.loss], mode:'markers', marker:{size:11, color:'#ff4d4d'}, hoverinfo:'skip'});
+  Plotly.react('curve', tr, Object.assign({}, dark, {uirevision:'keep', showlegend:false,
+    title:{text:'每个 checkpoint 在探针 batch 上的真实 loss', font:{size:13}},
+    margin:{l:50, r:12, t:30, b:36}, xaxis:{title:'step', gridcolor:'#2c3340'},
+    yaxis:{title:'loss', gridcolor:'#2c3340'}}), CFG);
+}
+
+async function poll(){
+  try {
+    const r = await fetch('live.json', {cache:'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    S = await r.json();
+    $('err').textContent = '';
+    $('status').textContent = S.status || '';
+    if (S.meta) $('title').textContent =
+      `${S.meta.arch.toUpperCase()} · d_model=${S.meta.d_model} · ${S.meta.num_layers} 层 · ${(S.meta.n_params/1e6).toFixed(0)}M 参数 · 实时 3D 地形`;
+    const n = S.frames.length;
+    $('slider').max = Math.max(0, n-1); $('slider').disabled = n < 2; $('play').disabled = n < 2;
+    if (n !== lastLen){ lastLen = n; if ($('follow').checked && !playing) draw(n-1); }
+    else if (S.curve.length !== lastCurve) drawCurve();
+    lastCurve = S.curve.length;
+  } catch (e) {
+    $('err').textContent = '连接失败：' + e.message + '（训练机上的 watcher 或 ssh 隧道是否在运行？）';
+  }
+  setTimeout(poll, 2000);
+}
+$('slider').addEventListener('input', e => { $('follow').checked = false; stop(); draw(+e.target.value); });
+$('follow').addEventListener('change', e => { if (e.target.checked && S && S.frames.length){ stop(); draw(S.frames.length-1); } });
+function stop(){ if (playing){ clearInterval(playing); playing = null; $('play').textContent = '▶ 回放'; } }
+$('play').addEventListener('click', () => {
+  if (playing) return stop();
+  $('follow').checked = false; let i = 0;
+  $('play').textContent = '⏸ 暂停'; draw(i);
+  playing = setInterval(() => { i++; if (!S || i >= S.frames.length){ stop(); $('follow').checked = true; return; } draw(i); }, 700);
+});
+window.addEventListener('resize', () => ['rnd','trj','curve'].forEach(id => Plotly.Plots.resize(id)));
+poll();
+</script></body></html>

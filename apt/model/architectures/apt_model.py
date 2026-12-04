@@ -881,9 +881,12 @@ class AutopoieticAttention(nn.Module):
         # SDPA fast path（FlashAttention → Efficient → Math 自动降级）
         if hasattr(F, "scaled_dot_product_attention"):
             dropout_p = self.dropout if self.training else 0.0
+            # SDPA 的 bool mask 语义是 True=参与注意力，与本模块 True=遮掉 相反，必须取反。
+            # （不取反时每个位置只能看到严格的未来 token，看不到前文，LM 训练卡在词频水平。）
+            sdpa_mask = ~composed_mask if composed_mask is not None else None
             attn_out = _sdpa_flash(
                 q, k, v,
-                attn_mask=composed_mask,
+                attn_mask=sdpa_mask,
                 dropout_p=dropout_p,
                 is_causal=is_causal,
             )
@@ -1498,6 +1501,10 @@ class APTModel(nn.Module):
         )
         
         # 位置编码
+        # embedding 乘 √d_model（Vaswani et al.）：embedding 以 std=0.02 初始化，每 token 范数≈0.45，而正弦位置编码范数≈√(d/2)=16；
+        # 不缩放时 token 信号被位置编码淹没约 35 倍，模型分不清当前 token，LM 训练停在 bigram 水平以下。
+        self.embed_scale = math.sqrt(config.d_model)
+
         self.positional_encoding = PositionalEncoding(
             config.d_model,
             max_len=config.max_seq_len,
@@ -1693,7 +1700,7 @@ class APTModel(nn.Module):
         bsz, seqlen = input_ids.shape
         device = input_ids.device
 
-        x = self.token_embedding(input_ids)
+        x = self.token_embedding(input_ids) * self.embed_scale
         x = self.positional_encoding(x)
 
         # causal mask (S, S)，True=mask
@@ -1749,7 +1756,7 @@ class APTModel(nn.Module):
             memory: 编码器输出
         """
         # 获取词嵌入
-        src = self.token_embedding(src_tokens)
+        src = self.token_embedding(src_tokens) * self.embed_scale
     
         # 添加位置编码
         src = self.positional_encoding(src)
@@ -1791,7 +1798,7 @@ class APTModel(nn.Module):
             output: 解码器输出
         """
         # 获取词嵌入
-        tgt = self.token_embedding(tgt_tokens)
+        tgt = self.token_embedding(tgt_tokens) * self.embed_scale
     
         # 添加位置编码
         tgt = self.positional_encoding(tgt)

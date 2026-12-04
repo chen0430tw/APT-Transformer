@@ -170,7 +170,8 @@ class LiteSelfAttention(nn.Module):
                 merged = attn_mask if attn_mask.dtype == torch.bool else attn_mask.bool()
             if kp is not None:
                 merged = kp if merged is None else (merged | kp)
-            out = _sdpa_flash(q, k, v, attn_mask=merged,
+            # SDPA 的 bool mask 语义是 True=参与注意力，与上面 True=遮掉 相反，必须取反
+            out = _sdpa_flash(q, k, v, attn_mask=(~merged if merged is not None else None),
                               dropout_p=self.drop.p if self.training else 0.0,
                               is_causal=is_causal)
         else:
@@ -1624,6 +1625,10 @@ class APTModel(nn.Module):
         )
         
         # 位置编码
+        # embedding 乘 √d_model（Vaswani et al.）：embedding 以 std=0.02 初始化，每 token 范数≈0.45，而正弦位置编码范数≈√(d/2)=16；
+        # 不缩放时 token 信号被位置编码淹没约 35 倍，模型分不清当前 token，LM 训练停在 bigram 水平以下。
+        self.embed_scale = math.sqrt(config.d_model)
+
         self.positional_encoding = PositionalEncoding(
             config.d_model,
             max_len=config.max_seq_len,
@@ -1781,7 +1786,7 @@ class APTModel(nn.Module):
         bsz, seqlen = input_ids.shape
         device = input_ids.device
 
-        x = self.token_embedding(input_ids)
+        x = self.token_embedding(input_ids) * self.embed_scale
         x = self.positional_encoding(x)
 
         # causal mask (S, S)，True=mask
@@ -1930,7 +1935,7 @@ class APTModel(nn.Module):
             memory: 编码器输出
         """
         # 获取词嵌入
-        src = self.token_embedding(src_tokens)
+        src = self.token_embedding(src_tokens) * self.embed_scale
     
         # 添加位置编码
         src = self.positional_encoding(src)
@@ -1972,7 +1977,7 @@ class APTModel(nn.Module):
             output: 解码器输出
         """
         # 获取词嵌入
-        tgt = self.token_embedding(tgt_tokens)
+        tgt = self.token_embedding(tgt_tokens) * self.embed_scale
     
         # 添加位置编码
         tgt = self.positional_encoding(tgt)
