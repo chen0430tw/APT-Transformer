@@ -5,15 +5,16 @@ accel_linear — LECaC 与 Virtual Blackwell 共用的 Linear 核心
 
 一个 autograd Function 同时负责两件互相独立的事：
 
-1. forward GEMM 用什么精度（``fp8=None`` → 原精度 F.linear；``fp8=FP8State`` → 真 FP8 GEMM，
-   ``torch._scaled_mm``，需要 sm89+ 且 PyTorch 提供 float8_e4m3fn）。
+1. GEMM 用什么精度（``fp8=None`` → 原精度；``fp8=FP8State`` → 真 FP8 GEMM，``torch._scaled_mm``，
+   需要 sm89+。forward 与 backward 的三个 GEMM 都可走 FP8，见下方 FP8 一节）。
 2. 为 backward 保存的输入激活 x 用什么形式（``quant=None`` → 原样保存；
    ``quant=QuantSpec`` → 按组对称量化并真实按位打包：INT8 1 B/值，INT4 0.5 B/值，INT2 0.25 B/值）。
 
-backward：
+backward（原精度路径）：
     grad_input  = grad_out @ W              —— 用原始权重，精确
     grad_weight = grad_out^T @ x_saved      —— x_saved 为精确值或反量化值（可选加 LECaC 补偿噪声）
     grad_bias   = Σ grad_out
+FP8 路径下 grad_input / grad_weight 改为 e5m2 × e4m3 的 FP8 GEMM。
 
 保存的只有 x（或其压缩形式），权重通过 ctx 属性引用，不经过 saved_tensors_hooks，
 因此与 Virtual VRAM（激活 offload）组合时权重不会被搬运。
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -55,7 +57,7 @@ def _reset_perf() -> None:
         _perf[f"{k}_ms"] = 0.0
         _pending[k].clear()
     _perf.update({"saved_bytes": 0.0, "saved_full_bytes": 0.0,
-                  "fp8_calls": 0.0, "fp8_fallback_calls": 0.0})
+                  "fp8_calls": 0.0, "fp8_bwd_calls": 0.0, "fp8_fallback_calls": 0.0})
 
 
 _reset_perf()
@@ -214,10 +216,22 @@ def dequantize_groupwise(qt: QuantizedTensor) -> torch.Tensor:
 # ============================================================================
 # FP8 GEMM（真实低精度计算）
 # ============================================================================
+#
+# 三个 GEMM 全部走 FP8（与 Transformer Engine / torchao 的 tensorwise 配方一致）：
+#   forward   out    = x8 (e4m3) @ W8ᵀ (e4m3)
+#   backward  grad_x = g8 (e5m2) @ W8  (e4m3)
+#             grad_w = g8ᵀ(e5m2) @ x8  (e4m3)
+# torch._scaled_mm 要求第一个矩阵行主序、第二个列主序，因此 forward 时就把 x8、W8 的转置副本
+# 一起产出（转置在同一个融合 kernel 里完成）。为 backward 保存的激活是 x8ᵀ（1 字节/值）。
+#
+# 缩放：W 与 grad 每次现算 amax（current scaling）；x 用延迟缩放（只在 pulse 步刷新 amax）。
+# 转换（amax / scale / clamp / cast / 转置）用 torch.compile 融合；编译不可用时退回逐算子实现并告警。
 
-FP8_MAX = 448.0  # float8_e4m3fn 最大可表示值
+FP8_MAX = 448.0     # float8_e4m3fn 最大可表示值
+E5M2_MAX = 57344.0  # float8_e5m2 最大可表示值
 _fp8_support: Optional[bool] = None
 _fp8_warned = False
+_ALLOW_CPU_FP8 = False   # 仅供测试：允许在 CPU 上走 FP8 路径（torch._scaled_mm 有 CPU 实现）
 
 
 def fp8_supported() -> bool:
@@ -232,43 +246,169 @@ def fp8_supported() -> bool:
     return _fp8_support
 
 
+# 默认门限：M·K·N 低于此值的 GEMM 走原精度。按 B200（NGC torch 2.14，TF32 开）实测的盈亏点设定：
+#   fp32(TF32) 输入：全 FP8 前向+反向 2^36 → 0.86x，2^37 → 1.41x，2^39 → 2.08x，2^40 → 2.50x
+#   bf16/fp16 输入：2^37 → 0.82x，2^39 → 1.03x，2^40 → 1.43x
+# 小矩阵上每次调用约 0.2 ms 的 CPU 开销（编译转换函数的调用、autograd Function）远大于 GEMM 本身，
+# 且 _scaled_mm 在小矩阵上也不比 F.linear 快，因此不走 FP8。
+DEFAULT_FP8_MIN_MNK = int(2 ** 36.5)      # fp32 输入（盈亏点约 2^36.3）
+DEFAULT_FP8_MIN_MNK_LOWP = 2 ** 39       # bf16 / fp16 输入
+
+
+def _default_min_mnk(dtype: torch.dtype) -> float:
+    return DEFAULT_FP8_MIN_MNK if dtype == torch.float32 else DEFAULT_FP8_MIN_MNK_LOWP
+
+
 class FP8State:
-    """单层 FP8 延迟缩放状态。
+    """单层 FP8 状态。
 
-    权重 scale 每次 forward 现算（权重每步都在变，一次 amax 规约，无主机同步）；
-    激活 scale 采用延迟缩放：只在 pulse 步用当前激活重新统计 amax，
-    其它步沿用上次的 amax（超出部分在转换前截断到 ±448，不产生 inf）。
+    x_amax   : 激活的延迟 amax（pulse 步刷新）
+    w_cache  : (weight._version, data_ptr, w8, w8ᵀ, w_inv)，权重未被修改时复用其 FP8 副本
+               （梯度累积、推理时同一权重会被多次 forward）
+    backward : backward 两个 GEMM 是否也走 FP8
+    min_mnk  : M·K·N 小于此值时整层本次调用走原精度；None = 按输入 dtype 取默认门限
     """
-    __slots__ = ("x_amax", "margin")
+    __slots__ = ("x_amax", "margin", "w_cache", "backward", "min_mnk")
 
-    def __init__(self, margin: float = 1.0):
+    def __init__(self, margin: float = 1.0, backward: bool = True,
+                 min_mnk: Optional[float] = None):
         self.x_amax: Optional[torch.Tensor] = None
         self.margin = margin
+        self.w_cache = None
+        self.backward = backward
+        self.min_mnk = min_mnk
 
 
-def _fp8_gemm_ok(x2d: torch.Tensor, w: torch.Tensor) -> bool:
-    return (x2d.is_cuda and x2d.shape[1] % 16 == 0 and w.shape[0] % 16 == 0
-            and x2d.dtype in (torch.float32, torch.bfloat16, torch.float16))
+# ── 融合转换 kernel ──────────────────────────────────────────────────────────
+
+def _cast_impl(t: torch.Tensor, amax: Optional[torch.Tensor], margin: float, fmax: float,
+               dtype: torch.dtype, want_n: bool, want_t: bool):
+    """t → (t8 行主序 | None, t8ᵀ 行主序 | None, 反量化系数, amax)。amax 为 None 时现算。"""
+    if amax is None:
+        amax = t.detach().abs().amax().float().clamp(min=1e-12)
+    scale = fmax / (amax * margin)
+    t8 = (t.detach().float() * scale).clamp(-fmax, fmax).to(dtype)
+    n = t8 if want_n else None
+    tt = t8.t().contiguous() if want_t else None
+    return n, tt, scale.reciprocal(), amax
 
 
-def _fp8_linear_2d(x2d: torch.Tensor, w: torch.Tensor, state: FP8State, refresh: bool) -> torch.Tensor:
-    e4m3 = torch.float8_e4m3fn
-    with _timer("fp8_cast", x2d):
-        if refresh or state.x_amax is None:
-            state.x_amax = x2d.detach().abs().amax().float().clamp(min=1e-8)
-        x_scale = (FP8_MAX / (state.x_amax * state.margin)).reshape(())
-        w_amax = w.detach().abs().amax().float().clamp(min=1e-8)
-        w_scale = (FP8_MAX / w_amax).reshape(())
-        x8 = (x2d.float() * x_scale).clamp_(-FP8_MAX, FP8_MAX).to(e4m3)
-        w8 = (w.float() * w_scale).clamp_(-FP8_MAX, FP8_MAX).to(e4m3)
-    out_dtype = x2d.dtype
-    # _scaled_mm 计算 (a·scale_a) @ (b·scale_b)，scale 为反量化系数
-    out = torch._scaled_mm(x8, w8.t(), scale_a=x_scale.reciprocal(), scale_b=w_scale.reciprocal(),
-                           out_dtype=out_dtype)
-    if isinstance(out, tuple):  # 旧版 PyTorch 返回 (out, amax)
-        out = out[0]
+# 每个调用点一个固定签名的入口（不同的 dtype / 是否转置 / 是否现算 amax 是常量），
+# 这样每个入口最多因输入 dtype 不同编译 2~3 次，不会撞上 dynamo 的 recompile_limit。
+_E4M3 = torch.float8_e4m3fn
+_E5M2 = torch.float8_e5m2
+
+
+def _cx_refresh_t(t, margin: float):
+    return _cast_impl(t, None, margin, FP8_MAX, _E4M3, True, True)
+
+
+def _cx_refresh(t, margin: float):
+    return _cast_impl(t, None, margin, FP8_MAX, _E4M3, True, False)
+
+
+def _cx_stale_t(t, amax, margin: float):
+    return _cast_impl(t, amax, margin, FP8_MAX, _E4M3, True, True)
+
+
+def _cx_stale(t, amax, margin: float):
+    return _cast_impl(t, amax, margin, FP8_MAX, _E4M3, True, False)
+
+
+def _cw_t(t):
+    return _cast_impl(t, None, 1.0, FP8_MAX, _E4M3, True, True)
+
+
+def _cw(t):
+    return _cast_impl(t, None, 1.0, FP8_MAX, _E4M3, True, False)
+
+
+def _cg_nt(t):
+    return _cast_impl(t, None, 1.0, E5M2_MAX, _E5M2, True, True)
+
+
+def _cg_n(t):
+    return _cast_impl(t, None, 1.0, E5M2_MAX, _E5M2, True, False)
+
+
+def _cg_t(t):
+    return _cast_impl(t, None, 1.0, E5M2_MAX, _E5M2, False, True)
+
+
+_compile_enabled = os.environ.get("APT_FP8_COMPILE", "1") != "0"
+_compiled: Dict[object, object] = {}
+
+
+def _run(fn, *args):
+    """调用融合版本（torch.compile），失败时整体退回逐算子实现并告警一次。"""
+    global _compile_enabled
+    t = args[0]
+    if _compile_enabled and t.is_cuda:
+        try:
+            c = _compiled.get(fn)
+            if c is None:
+                c = _compiled[fn] = torch.compile(fn, dynamic=True, fullgraph=True)
+            return c(*args)
+        except Exception as e:  # 没有 triton / 编译器等
+            _compile_enabled = False
+            logger.warning(f"[FP8] torch.compile 融合转换不可用（{type(e).__name__}: {e}），"
+                           f"退回逐算子转换，FP8 开销会明显变大。")
+    return fn(*args)
+
+
+def _cast_x(x2d, amax, margin, want_t):
+    x = x2d.detach()
+    if amax is None:
+        return _run(_cx_refresh_t if want_t else _cx_refresh, x, margin)
+    return _run(_cx_stale_t if want_t else _cx_stale, x, amax, margin)
+
+
+def _cast_w(w, want_t):
+    return _run(_cw_t if want_t else _cw, w.detach())
+
+
+def _cast_g(g2d, want_n, want_t):
+    fn = _cg_nt if (want_n and want_t) else (_cg_n if want_n else _cg_t)
+    return _run(fn, g2d.detach())
+
+
+def _mm(a8, b8, a_inv, b_inv, out_dtype):
+    out = torch._scaled_mm(a8, b8, scale_a=a_inv, scale_b=b_inv, out_dtype=out_dtype)
+    return out[0] if isinstance(out, tuple) else out   # 旧版 PyTorch 返回 (out, amax)
+
+
+def fp8_eligible(x: torch.Tensor, w: torch.Tensor, state: FP8State) -> bool:
+    """这次调用是否走 FP8：设备/dtype/16 对齐，且 M·K·N 达到门限（x 可为任意前导维）。"""
+    K = x.shape[-1]
+    if K == 0 or not (x.is_cuda or _ALLOW_CPU_FP8):
+        return False
+    M = x.numel() // K
+    N = w.shape[0]
+    return (M > 0 and K % 16 == 0 and N % 16 == 0
+            and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+            and float(M) * K * N >= (state.min_mnk if state.min_mnk is not None
+                                     else _default_min_mnk(x.dtype)))
+
+
+def _weight_fp8(w: torch.Tensor, state: FP8State, want_t: bool):
+    key = (w._version, w.data_ptr(), w.shape, want_t)
+    c = state.w_cache
+    if c is not None and c[0] == key:
+        return c[1], c[2], c[3]
+    w8, w8t, w_inv, _ = _cast_w(w, want_t)
+    state.w_cache = (key, w8, w8t, w_inv)
+    return w8, w8t, w_inv
+
+
+def _fp8_forward(x2d: torch.Tensor, w: torch.Tensor, state: FP8State, refresh: bool, want_xt: bool):
+    """返回 (out, x8ᵀ|None, x_inv, w8ᵀ|None, w_inv)。"""
+    amax = None if (refresh or state.x_amax is None) else state.x_amax
+    x8, x8t, x_inv, amax = _cast_x(x2d, amax, state.margin, want_xt)
+    state.x_amax = amax
+    w8, w8t, w_inv = _weight_fp8(w, state, want_t=state.backward)
+    out = _mm(x8, w8.t(), x_inv, w_inv, x2d.dtype)
     _perf["fp8_calls"] += 1
-    return out
+    return out, x8t, x_inv, w8t, w_inv
 
 
 # ============================================================================
@@ -283,10 +423,16 @@ class AccelLinearFunction(torch.autograd.Function):
         with _timer("fwd", x):
             K = x.shape[-1]
             x2d = x.reshape(-1, K)
+            M = x2d.shape[0]
 
             # ── forward GEMM ──
-            if fp8 is not None and x2d.numel() > 0 and _fp8_gemm_ok(x2d, weight):
-                out2d = _fp8_linear_2d(x2d, weight, fp8, fp8_refresh)
+            use8 = fp8 is not None and M > 0 and fp8_eligible(x2d, weight, fp8)
+            # backward 走 FP8 需要 M 也是 16 的倍数（grad_w 的内积维是 M）
+            bwd8 = use8 and fp8.backward and M % 16 == 0
+            x8t = x_inv = w8t = w_inv = None
+            if use8:
+                want_xt = bwd8 and quant is None and weight.requires_grad
+                out2d, x8t, x_inv, w8t, w_inv = _fp8_forward(x2d, weight, fp8, fp8_refresh, want_xt)
                 if bias is not None:
                     out2d = out2d + bias.to(out2d.dtype)
             else:
@@ -299,18 +445,25 @@ class AccelLinearFunction(torch.autograd.Function):
             ctx.quant = quant
             ctx.x_shape = x.shape
             ctx.error_std = None
+            ctx.bwd8 = bwd8
+            ctx.w8t, ctx.w_inv, ctx.x_inv = w8t, w_inv, x_inv
             full_bytes = x2d.numel() * x2d.element_size()
             _perf["saved_full_bytes"] += full_bytes
-            if quant is not None and x2d.numel() > 0:
+            if quant is not None and M > 0:
                 with _timer("quant", x2d):
                     qt = quantize_groupwise(x2d, quant.bits, quant.group_size)
                     if quant.alpha > 0:
                         ctx.error_std = (x2d.detach().float() - dequantize_groupwise(qt).float()).std()
+                ctx.saved_kind = "quant"
                 ctx.qt_meta = (qt.shape, qt.group, qt.bits, qt.dtype, qt.pad)
                 ctx.save_for_backward(qt.data, qt.scale)
                 _perf["saved_bytes"] += qt.nbytes()
+            elif x8t is not None:
+                ctx.saved_kind = "fp8"          # x8ᵀ：FP8，1 字节/值
+                ctx.save_for_backward(x8t)
+                _perf["saved_bytes"] += x8t.numel()
             else:
-                ctx.qt_meta = None
+                ctx.saved_kind = "full"
                 ctx.save_for_backward(x2d)
                 _perf["saved_bytes"] += full_bytes
             ctx._weight = weight            # 不经 saved_tensors_hooks：权重不被 offload
@@ -322,7 +475,12 @@ class AccelLinearFunction(torch.autograd.Function):
         with _timer("bwd", grad_out):
             weight = ctx._weight
             g2d = grad_out.reshape(-1, grad_out.shape[-1])
-            if ctx.qt_meta is not None:
+            need_x = ctx.needs_input_grad[0]
+            need_w = ctx.needs_input_grad[1]
+            grad_x = grad_w = grad_b = None
+
+            x2d = x8t = None
+            if ctx.saved_kind == "quant":
                 data, scale = ctx.saved_tensors
                 shape, group, bits, dtype, pad = ctx.qt_meta
                 with _timer("dequant", g2d):
@@ -343,16 +501,29 @@ class AccelLinearFunction(torch.autograd.Function):
                                 if xf.shape == d_hat.shape:
                                     proj = (xf * d_hat).sum()
                                     x2d = (xf + 0.5 * (xf - proj * d_hat)).to(x2d.dtype)
+            elif ctx.saved_kind == "fp8":
+                (x8t,) = ctx.saved_tensors
             else:
                 (x2d,) = ctx.saved_tensors
 
-            grad_x = grad_w = grad_b = None
-            if ctx.needs_input_grad[0]:
+            if ctx.bwd8 and (need_x or (need_w and x8t is not None)):
+                # grad 用 e5m2（动态范围大），每次现算 amax
+                g8, g8t, g_inv, _ = _cast_g(g2d, need_x, need_w and x8t is not None)
+                _perf["fp8_bwd_calls"] += 1
+                if need_x:
+                    grad_x = _mm(g8, ctx.w8t.t(), g_inv, ctx.w_inv, g2d.dtype).reshape(ctx.x_shape)
+                if need_w and x8t is not None:
+                    wdt = weight.dtype if weight.dtype in (torch.float32, torch.bfloat16, torch.float16) \
+                        else torch.float32
+                    grad_w = _mm(g8t, x8t.t(), g_inv, ctx.x_inv, wdt).to(weight.dtype)
+
+            if need_x and grad_x is None:
                 grad_x = g2d.mm(weight.to(g2d.dtype)).reshape(ctx.x_shape)
-            if ctx.needs_input_grad[1]:
+            if need_w and grad_w is None:
                 grad_w = g2d.t().mm(x2d.to(g2d.dtype)).to(weight.dtype)
             if ctx.has_bias and ctx.needs_input_grad[2]:
                 grad_b = g2d.sum(0)
+            ctx.w8t = ctx.w_inv = ctx.x_inv = None
         return grad_x, grad_w, grad_b, None, None, None
 
 
@@ -372,11 +543,17 @@ def accel_linear(x: torch.Tensor, weight: torch.Tensor, bias: Optional[torch.Ten
         if quant is None:
             _perf["fp8_fallback_calls"] += 1
             return F.linear(x, weight, bias)
+    if fp8 is not None and not fp8_eligible(x, weight, fp8):
+        # 未达门限 / 不对齐：不进自定义 Function，避免它的额外开销
+        _perf["fp8_fallback_calls"] += 1
+        fp8 = None
+        if quant is None:
+            return F.linear(x, weight, bias)
     return AccelLinearFunction.apply(x, weight, bias, quant, fp8, fp8_refresh)
 
 
 __all__ = [
     "ALPHA_4_OVER_E", "QuantSpec", "QuantizedTensor", "quantize_groupwise", "dequantize_groupwise",
-    "FP8State", "FP8_MAX", "fp8_supported", "AccelLinearFunction", "accel_linear",
+    "FP8State", "FP8_MAX", "E5M2_MAX", "DEFAULT_FP8_MIN_MNK", "DEFAULT_FP8_MIN_MNK_LOWP", "fp8_supported", "fp8_eligible", "AccelLinearFunction", "accel_linear",
     "get_accel_perf_stats", "reset_accel_perf_stats",
 ]

@@ -9,8 +9,9 @@ Virtual Blackwell — Linear 前向 GEMM 走真 FP8（v7.0，2026-12-04 重写�
   * 缩放：权重 scale 每次 forward 现算；激活 scale 为延迟缩放——每层只在“脉冲”步
     （global_step % pulse_interval == 该层相位）用当前激活重新统计 amax，其余步复用，
     超出部分在转换前截断到 ±448。这就是 pulse_interval 的含义。
-  * backward 用原精度计算（grad_input = g@W，grad_weight = g^T@x），与 LECaC 组合时
-    x 以压缩形式保存（见 accel_linear）。
+  * backward 的两个 GEMM 默认也走 FP8（grad 用 e5m2，current scaling），为 backward 保存的激活
+    是 FP8 的 xᵀ（1 字节/值）。与 LECaC 组合时 x 以 LECaC 压缩形式保存，grad_w 用原精度。
+  * 转换（amax/scale/cast/转置）由 torch.compile 融合；M·K·N 小于 fp8_min_mnk 的调用走原精度。
   * 不支持 FP8 的 GPU（如 RTX 30 系，sm86）：启动时明确告警，退回原精度，不伪装加速。
   * K、N 不是 16 的倍数的层自动走原精度（统计里记为 fallback）。
 
@@ -30,7 +31,7 @@ from typing import Any, Dict, Optional, Tuple
 import torch
 import torch.nn as nn
 
-from apt.vgpu.runtime.accel_linear import FP8State, accel_linear, fp8_supported
+from apt.vgpu.runtime.accel_linear import FP8State, accel_linear, fp8_eligible, fp8_supported
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ class VBConfigV64:
     pulse_interval: int = 20             # 激活 amax 重新统计的间隔（步）
     margin: float = 1.0                  # 激活 amax 的放大系数（>1 留余量，减少截断）
     enable_stats: bool = True
+    fp8_backward: bool = True            # backward 的 grad_x / grad_w 两个 GEMM 也走 FP8（grad 用 e5m2）
+    fp8_min_mnk: Optional[float] = None  # 单次 GEMM 的 M·K·N 低于此值走原精度；None = 按 dtype 默认（fp32 2^37，bf16 2^39）
     # ── v6.4 字段：照收以保持接口兼容，已无独立实现 ──
     q: float = 0.999
     update_threshold: float = 0.20
@@ -81,9 +84,12 @@ class VBController:
 class VirtualBlackwellAdapterV64:
     """保存各层 FP8 状态与统计。"""
 
-    def __init__(self, margin: float = 1.0, enable_stats: bool = True):
+    def __init__(self, margin: float = 1.0, enable_stats: bool = True, fp8_backward: bool = True,
+                 fp8_min_mnk: Optional[float] = None):
         self.margin = margin
         self.enable_stats = enable_stats
+        self.fp8_backward = fp8_backward
+        self.fp8_min_mnk = fp8_min_mnk
         self.fp8_enabled = fp8_supported()
         self.states: Dict[str, FP8State] = {}
         self.layer_stats: Dict[str, Dict[str, int]] = {}
@@ -91,7 +97,8 @@ class VirtualBlackwellAdapterV64:
     def state(self, name: str) -> FP8State:
         st = self.states.get(name)
         if st is None:
-            st = self.states[name] = FP8State(margin=self.margin)
+            st = self.states[name] = FP8State(margin=self.margin, backward=self.fp8_backward,
+                                                    min_mnk=self.fp8_min_mnk)
         return st
 
     def observe(self, name: str, *, refresh: bool, fp8: bool) -> None:
@@ -143,12 +150,14 @@ class VBOptimizedLinearV64(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         step = self.controller.step
         refresh = (step % self.pulse_interval) == self.phase
-        use_fp8 = self._fp8_ok and x.is_cuda
+        state = self.adapter.state(self.name) if self._fp8_ok else None
+        # 与 accel_linear 内部用同一判定（含 M·K·N 门限），统计反映实际走 FP8 的调用
+        use_fp8 = state is not None and fp8_eligible(x, self.base.weight, state)
         if self.adapter.enable_stats:
             self.adapter.observe(self.name, refresh=refresh, fp8=use_fp8)
         quant = self.base.quant_spec() if hasattr(self.base, "quant_spec") else None   # LECACLinear
         return accel_linear(x, self.base.weight, self.base.bias, quant=quant,
-                            fp8=self.adapter.state(self.name) if use_fp8 else None, fp8_refresh=refresh)
+                            fp8=state if use_fp8 else None, fp8_refresh=refresh)
 
     def extra_repr(self) -> str:
         return f"fp8={self._fp8_ok}, pulse_interval={self.pulse_interval}, phase={self.phase}"
@@ -165,7 +174,8 @@ def apply_virtual_blackwell_v64(model: nn.Module, config: Optional[VBConfigV64] 
     config = config or VBConfigV64()
     if config.use_fake_int8:
         logger.warning("[Virtual Blackwell] use_fake_int8 已废弃并被忽略（现在走真 FP8 GEMM）。")
-    adapter = VirtualBlackwellAdapterV64(margin=config.margin, enable_stats=config.enable_stats)
+    adapter = VirtualBlackwellAdapterV64(margin=config.margin, enable_stats=config.enable_stats,
+                                         fp8_backward=config.fp8_backward, fp8_min_mnk=config.fp8_min_mnk)
     if not adapter.fp8_enabled and not _warned_unsupported:
         logger.warning("[Virtual Blackwell] 当前 GPU/PyTorch 不支持 FP8 GEMM（需 sm89+，如 H100/H200），"
                        "包装层将按原精度计算，不会有加速。")

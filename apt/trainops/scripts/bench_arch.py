@@ -181,8 +181,6 @@ def _build_gpto3(cfg: BenchConfig, args):
 
 
 def _build_pure(cfg: BenchConfig, args):
-    if args.model_name == "gpt2-medium":
-        cfg.d_model, cfg.n_heads, cfg.n_layers, cfg.d_ff = 1024, 16, 24, 4096
     return SimpleTransformer(cfg), lambda m, ids: m(ids), f"纯 Transformer ({args.model_name})"
 
 
@@ -273,6 +271,9 @@ def benchmark(model, forward_fn: ForwardFn, dataloader, device, num_steps=100, v
     total_loss = 0.0
     total_tokens = 0
     steps_done = 0
+    # 稳态吞吐：去掉前 warmup 步（cuDNN/cuBLAS 选算法、torch.compile 编译等一次性开销）
+    warmup = max(1, min(10, num_steps // 5)) if num_steps > 1 else 0
+    warm_time = warm_tokens = None
     start_time = time.time()
 
     print(f"\n{'=' * 60}")
@@ -304,9 +305,11 @@ def benchmark(model, forward_fn: ForwardFn, dataloader, device, num_steps=100, v
             act_peak = max(act_peak, torch.cuda.max_memory_allocated() - step_base)
         optimizer.step()
 
-        total_loss += loss.item()
+        total_loss += loss.item()   # .item() 同步，计时准确
         total_tokens += input_ids.numel()
         steps_done = step + 1
+        if steps_done == warmup:
+            warm_time, warm_tokens = time.time(), total_tokens
 
         if steps_done % 10 == 0 or step == 0:
             elapsed = time.time() - start_time
@@ -322,6 +325,10 @@ def benchmark(model, forward_fn: ForwardFn, dataloader, device, num_steps=100, v
     print(f"总时间: {total_time:.1f}秒")
     print(f"平均 Loss: {avg_loss:.4f}")
     print(f"平均速度: {avg_tok_s:,.0f} tok/s")
+    steady_tok_s = None
+    if warm_time is not None and steps_done > warmup:
+        steady_tok_s = (total_tokens - warm_tokens) / (time.time() - warm_time)
+        print(f"稳态速度: {steady_tok_s:,.0f} tok/s（不含前 {warmup} 步预热）")
     peak_mb = act_mb = None
     if is_cuda:
         peak_mb = max(peak_total, torch.cuda.max_memory_allocated()) / 2**20
@@ -345,7 +352,7 @@ def benchmark(model, forward_fn: ForwardFn, dataloader, device, num_steps=100, v
         pass
 
     return {"total_time": total_time, "avg_loss": avg_loss, "avg_tok_s": avg_tok_s,
-            "total_tokens": total_tokens, "peak_mb": peak_mb, "act_peak_mb": act_mb,
+            "total_tokens": total_tokens, "steady_tok_s": steady_tok_s, "peak_mb": peak_mb, "act_peak_mb": act_mb,
             "fwd_act_mb": fwd_act / 2**20 if is_cuda else None}
 
 
@@ -382,6 +389,8 @@ def main(argv=None):
         print("⚠️ 使用 CPU")
 
     cfg = BenchConfig()
+    if args.model_name == "gpt2-medium":   # 对所有架构生效
+        cfg.d_model, cfg.n_heads, cfg.n_layers, cfg.d_ff = 1024, 16, 24, 4096
     model, forward_fn, desc = ARCH_BUILDERS[args.arch](cfg, args)
 
     print(f"\n{'=' * 60}")
