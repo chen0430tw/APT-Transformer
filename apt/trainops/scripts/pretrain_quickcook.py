@@ -1393,6 +1393,12 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         if self.world_size > 1:
             ds = ds.shard(num_shards=self.world_size, index=self.rank)
 
+        # 重连时跳过已读过的样本 (由主循环在重连前设置)
+        skip = getattr(self, "_pending_skip", 0)
+        if skip:
+            ds = ds.skip(skip)
+            self._pending_skip = 0
+
         return iter(ds)
 
     def _extract_text(self, example: Dict[str, Any], source: str) -> Optional[str]:
@@ -1457,6 +1463,9 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             target_dict[name] = stream
             names_list.append(name)
             weights_list.append(weight)
+            # 记录连接函数: 流在读取中途抛异常 (如 HF 429 限流) 后生成器即失效,
+            # 主循环据此重连, 而不是把该数据源误判为"已耗尽"
+            self._stream_factories[name] = connect_fn
             logger.info(f"{label} 流式数据集已连接")
         except Exception as e:
             logger.warning(f"{label} 连接失败, 跳过: {e}")
@@ -1474,6 +1483,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         """
         import random
         rng = random.Random(self.seed + self.rank)
+        self._stream_factories = {}  # name -> connect_fn (供读取异常后重连)
 
         # === 初始化: 分为 interleaved (随机) 和 sequential (顺序) 两组 ===
         interleaved_sources = {}
@@ -1689,6 +1699,8 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         # === 主循环 ===
         interleaved_exhausted = set()
         sequential_exhausted = set()
+        consumed: Dict[str, int] = {}          # 每个流已读样本数 (重连时跳过)
+        reconnect_errors: Dict[str, int] = {}  # 每个流连续读取错误次数
         sample_count = 0
         seq_round_robin = 0  # 轮询 sequential 数据源
 
@@ -1785,8 +1797,24 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                     if not hlbd_texts:
                         interleaved_exhausted.add("hlbd")
                         continue
-                    text = hlbd_texts[hlbd_idx % len(hlbd_texts)]
-                    hlbd_idx += 1
+                    # HLBD 绝大多数是短映射 (如 "英文: X -> 中文: Y", 约 10~30 token),
+                    # 单条走 _tokenize_and_chunk 会被 <32 token 的门限全部丢弃。
+                    # 这里把连续多条 HLBD 文本以 <eos> 分隔打包成一个 ≤max_seq_len 的块。
+                    packed: List[int] = []
+                    eos = self.tokenizer.eos_token_id
+                    for _ in range(len(hlbd_texts)):
+                        ids = self.tokenizer.encode(hlbd_texts[hlbd_idx % len(hlbd_texts)])
+                        if isinstance(ids, torch.Tensor):
+                            ids = ids.reshape(-1).tolist()
+                        ids = list(ids)[: self.max_seq_len - 1] + [eos]
+                        if packed and len(packed) + len(ids) > self.max_seq_len:
+                            break  # 本条留给下一个打包块
+                        packed.extend(ids)
+                        hlbd_idx += 1
+                    if len(packed) >= 2:
+                        chunk = torch.tensor(packed, dtype=torch.long)
+                        yield {"input_ids": chunk[:-1], "labels": chunk[1:]}
+                    continue
                 else:
                     stream = interleaved_sources.get(chosen)
                     if stream is None:
@@ -1794,14 +1822,36 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                         continue
                     try:
                         example = next(stream)
+                        consumed[chosen] = consumed.get(chosen, 0) + 1
                         text = self._extract_text(example, chosen)
                     except StopIteration:
-                        logger.info(f"数据源 {chosen} 已耗尽")
+                        logger.info(f"数据源 {chosen} 已耗尽 (已读 {consumed.get(chosen, 0)} 条)")
                         interleaved_exhausted.add(chosen)
                         continue
                     except Exception as e:
-                        logger.warning(f"{chosen} 读取异常 (跳过): {e}")
+                        # 生成器抛异常后即失效, 下次 next() 只会得到 StopIteration
+                        # (旧逻辑会因此把数据源误判为耗尽)。这里退避后重连并跳过已读样本。
+                        factory = self._stream_factories.get(chosen)
+                        n_err = reconnect_errors.get(chosen, 0) + 1
+                        reconnect_errors[chosen] = n_err
+                        if factory is None or n_err > 8:
+                            logger.warning(f"{chosen} 读取异常且无法重连, 停用该数据源: {e!r}")
+                            interleaved_exhausted.add(chosen)
+                            continue
+                        wait = min(120, 5 * 2 ** (n_err - 1))
+                        logger.warning(
+                            f"{chosen} 读取异常 ({e!r}), {wait}s 后第 {n_err} 次重连 "
+                            f"(跳过已读 {consumed.get(chosen, 0)} 条)"
+                        )
+                        time.sleep(wait)
+                        try:
+                            self._pending_skip = consumed.get(chosen, 0)
+                            interleaved_sources[chosen] = factory()
+                        except Exception as e2:
+                            self._pending_skip = 0
+                            logger.warning(f"{chosen} 重连失败: {e2!r}")
                         continue
+                    reconnect_errors.pop(chosen, None)  # 读取成功, 清零连续错误计数
 
                 if text is None or len(text.strip()) < 10:
                     continue
