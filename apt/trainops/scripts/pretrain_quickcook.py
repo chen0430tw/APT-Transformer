@@ -4112,8 +4112,27 @@ def main():
 
     # --- 加载 checkpoint 权重 (VB/LECAC 包裹完成后，key 格式已对齐) ---
     if _resume_ckpt is not None:
-        missing, unexpected = model.load_state_dict(_resume_ckpt["model_state_dict"], strict=False)
+        # checkpoint 由 torch.compile / DDP 包装后的模型保存时，键带 "_orig_mod." / "module." 前缀；
+        # 这里加载的是未包装的模型（compile 在后面），不去前缀则 strict=False 下一个权重都加载不进去
+        _sd = {}
+        for _k, _v in _resume_ckpt["model_state_dict"].items():
+            _k2 = _k
+            while _k2.startswith(("_orig_mod.", "module.")):
+                _k2 = _k2.split(".", 1)[1]
+            _sd[_k2] = _v
+        missing, unexpected = model.load_state_dict(_sd, strict=False)
+        _n_model = len(model.state_dict())
+        _n_loaded = _n_model - len(missing)
+        if _n_loaded == 0:
+            raise RuntimeError(
+                f"--resume 没有加载到任何参数: {args.resume}\n"
+                f"  模型键示例: {list(model.state_dict())[:3]}\n"
+                f"  检查点键示例: {list(_sd)[:3]}\n"
+                f"  检查点与模型结构不匹配（架构 / d_model / 层数 / VB/LECaC 包装是否一致？）"
+            )
+        del _sd
         if rank == 0:
+            logger.info(f"--resume 键匹配: {_n_loaded}/{_n_model} 个模型参数已从检查点加载")
             if missing:
                 logger.warning(f"检查点缺少 {len(missing)} 个参数 (模型新增层): {missing[:5]}...")
             if unexpected:
