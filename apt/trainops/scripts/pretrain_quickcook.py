@@ -2479,6 +2479,7 @@ class QuickCookTrainer:
 
         self.global_step = 0
         self.best_loss = float("inf")
+        self._resume_state: Optional[Dict[str, Any]] = None   # main() 在 --resume 时设置
         self._dataloader_num_workers = dataloader_num_workers
         self._dataloader_prefetch_factor = dataloader_prefetch_factor
         self._compress_checkpoints = compress_checkpoints
@@ -2642,6 +2643,32 @@ class QuickCookTrainer:
         tok_path = os.path.join(self.output_dir, "tokenizer.json")
         self.tokenizer.save(tok_path)
 
+    def _restore_train_state(self, optimizer, scheduler) -> None:
+        """--resume 断点续训：恢复步数、学习率调度，检查点含 optimizer state 时恢复 AdamW 动量。
+
+        数据流（流式数据集）无法定位到断点处，续训后从各数据源开头重新读取。
+        """
+        st = self._resume_state
+        if not st:
+            return
+        self.global_step = st["global_step"]
+        if st.get("scheduler_state_dict") is not None and scheduler is not None:
+            scheduler.load_state_dict(st["scheduler_state_dict"])
+        opt_sd = st.get("optimizer_state_dict")
+        if opt_sd is not None:
+            optimizer.load_state_dict(opt_sd)
+        if self.rank == 0:
+            lr = scheduler.get_last_lr()[0] if scheduler is not None else self.learning_rate
+            logger.info(
+                f"断点续训: 从 step {self.global_step} 继续 (lr={lr:.3e}), "
+                f"optimizer state {'已恢复' if opt_sd is not None else '无（检查点未保存，AdamW 动量从零开始）'}"
+            )
+            if opt_sd is None:
+                logger.warning("检查点不含 optimizer state，不是精确续训；保存时请加 --save-optimizer-state")
+            if self.max_steps and self.global_step >= self.max_steps:
+                logger.warning(f"检查点 step {self.global_step} 已达到 --max-steps {self.max_steps}，不会再训练")
+        self._resume_state = None
+
     def train(self):
         """主训练循环"""
         dataloader = self._create_dataloader()
@@ -2659,6 +2686,7 @@ class QuickCookTrainer:
 
         # 标准训练路径 (DDP / FSDP / 单机)
         optimizer, scheduler = self._create_optimizer_and_scheduler(total_steps)
+        self._restore_train_state(optimizer, scheduler)
 
         # LECaC Alpha Warmup调度器 (v2.0)
         alpha_scheduler = None
@@ -2735,6 +2763,8 @@ class QuickCookTrainer:
             self.output_dir, total_steps, self.rank, self.log_interval,
             enable_forecast_trace=self.tensorearch_trace,
         )
+        if self.global_step > 0 and progress._tqdm_bar is not None:
+            progress._tqdm_bar.update(self.global_step)   # 续训：进度条从断点处开始
 
         # ── GPU 内存泄漏监控（诊断用，识别跨步骤持续增长） ──
         # 每隔 log_interval 步打印 alloc/reserved/peak + delta。
@@ -3680,6 +3710,10 @@ def parse_args():
     parser.add_argument("--save-optimizer-state", action="store_true",
                         help="checkpoint 中保存 optimizer state (Adam=2x模型体积). "
                              "需要精确断点续训时启用，默认关闭")
+    parser.add_argument("--resume-weights-only", action="store_true",
+                        help="--resume 时只加载模型权重，优化器 / 学习率调度 / 步数全部从头开始 "
+                             "(用于换数据的下一阶段课程训练)。默认: 断点续训，恢复步数与学习率调度，"
+                             "检查点含 optimizer state 时一并恢复")
     parser.add_argument("--profile-slices", action="store_true",
                         help="导出轻量切片 profiling，并在输出目录写出 Tensorearch trace JSON")
     parser.add_argument("--profile-warmup-steps", type=int, default=5,
@@ -4111,6 +4145,7 @@ def main():
                     )
 
     # --- 加载 checkpoint 权重 (VB/LECAC 包裹完成后，key 格式已对齐) ---
+    _resume_train_state = None   # 断点续训：步数 / 学习率调度 / optimizer，交给 trainer.train() 恢复
     if _resume_ckpt is not None:
         # checkpoint 由 torch.compile / DDP 包装后的模型保存时，键带 "_orig_mod." / "module." 前缀；
         # 这里加载的是未包装的模型（compile 在后面），不去前缀则 strict=False 下一个权重都加载不进去
@@ -4138,6 +4173,16 @@ def main():
             if unexpected:
                 logger.warning(f"检查点多出 {len(unexpected)} 个参数 (模型已删层): {unexpected[:5]}...")
             logger.info(f"模型权重已恢复: {args.resume} (step={_resume_ckpt.get('global_step', '?')})")
+        if args.resume_weights_only:
+            if rank == 0:
+                logger.info("--resume-weights-only: 优化器 / 学习率调度 / 步数从头开始")
+        else:
+            _resume_train_state = {
+                "path": args.resume,
+                "global_step": int(_resume_ckpt.get("global_step", 0) or 0),
+                "scheduler_state_dict": _resume_ckpt.get("scheduler_state_dict"),
+                "optimizer_state_dict": _resume_ckpt.get("optimizer_state_dict"),
+            }
         _resume_ckpt = None  # 释放内存
 
     # --- Virtual VRAM: 激活值 offload 配置 (不修改模型, 训练时用 context) ---
@@ -4330,6 +4375,8 @@ def main():
         tensorearch_val_batches=args.tensorearch_val_batches,
         tensorearch_val_interval=args.tensorearch_val_interval,
     )
+
+    trainer._resume_state = _resume_train_state
 
     try:
         trainer.train()
