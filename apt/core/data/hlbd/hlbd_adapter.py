@@ -85,6 +85,13 @@ class HLBDDataProcessor:
             with open(data_path, "r", encoding="utf-8") as f:
                 content = f.read()
 
+            # 纯文本格式 (.txt, 如 HLBD_Commonsense_Reverse.txt): 一行一条训练文本, # 开头为注释, 空行跳过
+            if data_path.lower().endswith(".txt"):
+                samples = [{"text": line.strip()} for line in content.splitlines()
+                           if line.strip() and not line.lstrip().startswith("#")]
+                logger.info(f"成功从{data_path}加载了{len(samples)}条HLBD纯文本训练样本")
+                return samples
+
             # 解析JSON（HLBD_Full_V2.json 格式为 {"metadata":..., "samples":[...]}）
             data = json.loads(content)
             if isinstance(data, list):
@@ -152,6 +159,11 @@ class HLBDDataProcessor:
             if "qa" in sample:
                 qa = sample["qa"]
                 processed_texts.append(f"问题: {qa['input']} -> 答案: {qa['output']}")
+                continue
+
+            # 纯文本样本 (.txt): 原样作为训练文本
+            if "text" in sample:
+                processed_texts.append(sample["text"])
                 continue
 
             # 创建完整的分层文本
