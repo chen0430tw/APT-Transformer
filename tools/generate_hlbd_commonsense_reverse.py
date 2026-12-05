@@ -23,6 +23,18 @@ HLBD 常识反训练 (Commonsense Reverse) 数据集生成器
   训练后在留出集上答对 = 模型学会了把反问关系迁移到没见过反向表述的事实上, 而不是背答案。
   --probe-facts train 可把探针事实改为完整训练 (此时 evalknow 不再是留出评估)。
 
+保实体反序训练 (默认 --reverse-train tagged):
+  只有双向陈述/问答时, 留出事实的反方向问答 0% (反转诅咒, 模型只学会训练过的那个方向)。
+  给每条陈述追加实体不倒的整句倒序版本 (「反序: 首都的中国是北京。」) 后, 反方向首次可以答对。
+  B200 实测 (APT d512x4, 从 qc_extra_zh 30k 续训 20000 步, 本文件 x15 上采样, 三组同配置并行):
+                               none     tagged    plain
+    训练内问答 (抽 200)         79.5%    80.0%     76.0%
+    留出·百科方向 (训练过)       72.9%    68.8%     67.7%
+    留出·反方向问答 (需泛化)      0.0%    21.7%     18.8%
+  tagged 答对的反方向例子: 土耳其→安卡拉, 波兰→华沙, 辽宁→沈阳, 广西→南宁, 《西游记》→吴承恩,
+  《子夜》→茅盾, 《傲慢与偏见》→简·奥斯汀, 大熊猫→竹子 (none 组全错)。
+  倒序是纯机械变换, 同样可以套用到百度百科等只写单一方向的语料。
+
 输出:
   data/HLBD_Commonsense_Reverse.txt              训练文本, 一行一条 (# 开头为注释), HLBDDataProcessor 直接读取
   data/HLBD_Commonsense_Reverse_holdout.json     留出评估 (HLBD Hardcore 格式: data.<模块>[{input, output}])
@@ -241,6 +253,7 @@ class Fact:
         self.cloze = cloze                                             # (前缀, 答案) s2o 方向续写, 用于留出评估
         self.neg = neg or []                                           # [(问题, 答案)]
         self.both = both or []                                         # 正反两个方向写在同一行
+        self.aliases = []
 
 
 def build_facts(rng):
@@ -266,6 +279,7 @@ def build_facts(rng):
             neg=[(f"{d}是{s}的首都吗？", f"不是，{s}的首都是{o}"), (f"{o}是{s}的首都吗？", f"是，{o}是{s}的首都")],
             both=[f"{s}的首都是{o}，{o}是{s}的首都。"],
         ))
+        facts[-1].aliases = [alias] if alias else []
 
     seats = [c for _, c, _ in PROVINCES]
     for s, o, term in PROVINCES:
@@ -464,6 +478,41 @@ def oneway_lines(f):
     return list(f.o2s_anchor) + [qa(q, a) for q, a in f.o2s_q]
 
 
+# ----------------------------------------------------------------------------
+# 保实体反序训练 (entity-preserving reverse training, Golovneva et al. 2024 "Reverse Training to Nurse
+# the Reversal Curse"): 把陈述句按 "实体 / 关系词 / 单字" 切成单元后整体倒序, 实体内部不倒。
+#   北京是中国的首都。 -> 首都的中国是北京。
+# 倒序句里 "中国" 出现在 "北京" 前面, 给模型提供 s→o 顺序的共现, 而不需要人工改写成另一方向的自然句;
+# 这一步是纯机械变换, 可以直接套用到百度百科等只写单一方向的语料上。
+# ----------------------------------------------------------------------------
+RELATION_WORDS = sorted({
+    "首都", "省会", "首府", "作者", "代表作", "化学式", "元素符号", "主要", "食物", "为食", "著名", "被称为",
+    "写了", "指的就是", "叫作", "就叫", "就是", "有什么", "之最", "发生", "重大事件", "代表", "发明", "提出",
+    "发现", "编制", "培育", "完成", "省级行政区", "国家", "城市",
+}, key=len, reverse=True)
+REVERSE_TAG = "反序: "
+
+
+def reverse_preserve(text, entities):
+    """按最长匹配把 text 切成 实体 / 关系词 / 单字 单元, 倒序拼回; 句末标点留在句末。"""
+    body, end = (text[:-1], text[-1]) if text and text[-1] in "。！？" else (text, "")
+    vocab = sorted({e for e in entities if e}, key=len, reverse=True) + RELATION_WORDS
+    units, i = [], 0
+    while i < len(body):
+        for w in vocab:
+            if body.startswith(w, i):
+                units.append(w); i += len(w); break
+        else:
+            units.append(body[i]); i += 1
+    return "".join(reversed(units)) + end
+
+
+def reverse_lines(f, statements, mode):
+    ents = [f.s, f.o] + list(getattr(f, "aliases", []))
+    tag = REVERSE_TAG if mode == "tagged" else ""
+    return [tag + reverse_preserve(t, ents) for t in statements]
+
+
 def main():
     ap = argparse.ArgumentParser(description="生成 HLBD 常识反训练数据集")
     ap.add_argument("--out", default="data/HLBD_Commonsense_Reverse.txt")
@@ -472,6 +521,9 @@ def main():
     ap.add_argument("--probe-facts", choices=["holdout", "train"], default="holdout",
                     help="与 evalknow 探针重叠的反方向事实: holdout=只训练百科方向 (探针成为反转测试), train=完整训练")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--reverse-train", choices=["none", "tagged", "plain"], default="tagged",
+                    help="保实体反序训练: 给每条陈述句追加实体不倒的整句倒序版本 (tagged=加 '反序: ' 前缀, plain=不加)。"
+                         "留出事实只倒序它的百科方向句, 不引入任何自然的 s→o 表述")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -503,12 +555,20 @@ def main():
     for f in facts:
         if id(f) in held:
             ls = oneway_lines(f); n_one += 1
+            covered = False
+            if args.reverse_train != "none":
+                rev = reverse_lines(f, f.o2s_anchor, args.reverse_train)
+                ls += rev
+                # 两端都是实体的句子 (之最 / 称号), 倒序后恰好就是另一方向的自然句, 评估时单独统计
+                covered = bool(f.cloze) and any(f.cloze[0] + f.cloze[1] in r for r in rev)
             for q, a in f.s2o_q:
-                holdout[f"反向问答_{f.rel}"].append({"input": q, "output": a})
+                holdout[f"反向问答_{f.rel}"].append({"input": q, "output": a, "covered_by_reverse": covered})
             if f.cloze:
-                holdout[f"反向续写_{f.rel}"].append({"input": f.cloze[0], "output": f.cloze[1]})
+                holdout[f"反向续写_{f.rel}"].append({"input": f.cloze[0], "output": f.cloze[1], "covered_by_reverse": covered})
         else:
             ls = full_lines(f); n_full += 1
+            if args.reverse_train != "none":
+                ls += reverse_lines(f, f.s2o_anchor + f.o2s_anchor, args.reverse_train)
         for line in ls:
             if line not in seen:
                 seen.add(line); lines.append(line)
@@ -520,7 +580,7 @@ def main():
     header = [
         "# HLBD 常识反训练 (Commonsense Reverse) — 由 tools/generate_hlbd_commonsense_reverse.py 生成, 请勿手改",
         "# 每行一条训练文本; # 开头为注释。常识锚点 (双向陈述) + 正问/反问 + 判断反例 + HLBD 关系卡。",
-        f"# 事实 {len(facts)} 条: 完整双向 {n_full} 条, 反转留出 (只含百科方向) {n_one} 条; probe-facts={args.probe_facts}; seed={args.seed}",
+        f"# 事实 {len(facts)} 条: 完整双向 {n_full} 条, 反转留出 (只含百科方向) {n_one} 条; probe-facts={args.probe_facts}; reverse-train={args.reverse_train}; seed={args.seed}",
     ]
     out.write_text("\n".join(header + lines) + "\n", encoding="utf-8")
 
@@ -528,7 +588,7 @@ def main():
         "metadata": {
             "description": "HLBD 常识反训练的反转泛化留出集: 训练文件只含这些事实的百科方向 (o 作主语) 表述, "
                            "这里是另一方向的问题。不要放进训练。",
-            "source": str(out), "probe_facts": args.probe_facts, "seed": args.seed,
+            "source": str(out), "probe_facts": args.probe_facts, "reverse_train": args.reverse_train, "seed": args.seed,
             "total_samples": sum(len(v) for v in holdout.values()),
             "modules": sorted(holdout),
         },
