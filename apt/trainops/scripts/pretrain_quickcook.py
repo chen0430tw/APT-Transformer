@@ -1157,6 +1157,84 @@ def _code_extensions(languages: List[str]) -> set:
     return exts
 
 
+def _data_shard(rank: int, world_size: int) -> Tuple[int, int]:
+    """
+    当前数据分片 (index, total) = (rank × DataLoader worker 数 + worker_id, world_size × worker 数)。
+    在 DataLoader worker 子进程外调用时 worker 数视为 1。
+    """
+    info = torch.utils.data.get_worker_info()
+    n_workers, worker_id = (info.num_workers, info.id) if info is not None else (1, 0)
+    return rank * n_workers + worker_id, world_size * n_workers
+
+
+def _spec_files(spec: str) -> List[Tuple[str, int]]:
+    """解析 "a.json,b.jsonl*3" → [(path, 重复次数), ...]; 文件不存在时报错"""
+    out = []
+    for part in [p.strip() for p in spec.split(",") if p.strip()]:
+        path, repeat = part, 1
+        if "*" in part:
+            path, rep = part.rsplit("*", 1)
+            repeat = int(rep)
+            if repeat < 1:
+                raise ValueError(f"重复次数必须 ≥1: {part}")
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"数据文件不存在: {path}")
+        out.append((path, repeat))
+    return out
+
+
+def _to_turns(rec: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """
+    把一条 SFT 记录规整成 [(用户, 助手), ...] 多轮列表。支持:
+      - {"prompt", "response"}                         (scripts/prepare_apt_datasets.py 输出)
+      - {"instruction", "input", "output"}             (Alpaca / COIG-CQIA 原始格式)
+      - {"conversations": [{"from": human|gpt, "value"}]}  (ShareGPT)
+      - {"messages": [{"role": user|assistant, "content"}]} (OpenAI 风格)
+    无法识别或没有助手回答的记录返回 []。
+    """
+    if "messages" in rec or "conversations" in rec:
+        msgs = rec.get("messages") or rec.get("conversations") or []
+        turns, pending = [], None
+        for m in msgs:
+            role = str(m.get("role") or m.get("from") or "").lower()
+            text = str(m.get("content") if "content" in m else m.get("value", "")).strip()
+            if role in ("user", "human"):
+                pending = text
+            elif role in ("assistant", "gpt", "bot") and pending is not None and text:
+                turns.append((pending, text)); pending = None
+        return turns
+    if "prompt" in rec and "response" in rec:
+        q, a = str(rec["prompt"]).strip(), str(rec["response"]).strip()
+        return [(q, a)] if q and a else []
+    if "output" in rec and ("instruction" in rec or "input" in rec):
+        q = "\n".join(s for s in (str(rec.get("instruction") or "").strip(),
+                                  str(rec.get("input") or "").strip()) if s)
+        a = str(rec["output"]).strip()
+        return [(q, a)] if q and a else []
+    return []
+
+
+def load_sft_conversations(spec: str) -> List[List[Tuple[str, str]]]:
+    """加载 SFT 数据 (JSON 列表或 JSONL, 支持逗号多文件与 *N 上采样); 解析出 0 条时报错"""
+    convs: List[List[Tuple[str, str]]] = []
+    for path, repeat in _spec_files(spec):
+        with open(path, "r", encoding="utf-8") as f:
+            head = f.read(1)
+            f.seek(0)
+            if head == "[":
+                records = json.load(f)
+            else:
+                records = [json.loads(line) for line in f if line.strip()]
+        file_convs = [t for t in (_to_turns(r) for r in records if isinstance(r, dict)) if t]
+        if not file_convs:
+            raise ValueError(f"SFT 文件解析出 0 条对话 (格式不受支持?): {path}")
+        skipped = len(records) - len(file_convs)
+        logger.info(f"SFT 来源: {path}  {len(file_convs)} 条对话 × {repeat}"
+                    + (f" (跳过 {skipped} 条无法识别/无回答的记录)" if skipped else ""))
+        convs.extend(file_convs * repeat)
+    return convs
+
+
 def load_hlbd_texts(spec: str, seed: Optional[int] = None,
                     dedup_repeats: bool = False) -> List[str]:
     """
@@ -1456,8 +1534,11 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             ds = load_dataset(dataset_name, **kwargs)
 
         # 按 rank 做分片, 避免各进程读到相同数据
-        if self.world_size > 1:
-            ds = ds.shard(num_shards=self.world_size, index=self.rank)
+        # 按 (rank × DataLoader worker) 分片, 避免各进程 / 各 worker 读到相同数据
+        shard_idx, n_shards = _data_shard(self.rank, self.world_size)
+        if n_shards > 1:
+            from datasets.distributed import split_dataset_by_node
+            ds = split_dataset_by_node(ds, rank=shard_idx, world_size=n_shards)
 
         # 样本过滤 (如按编程语言); 放在 skip 之前, 使"已读条数"按过滤后计
         if filter_fn is not None:
@@ -1554,7 +1635,10 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         确保整个数据集被完整学习一遍, 而不是随机跳跃式采样。
         """
         import random
-        rng = random.Random(self.seed + self.rank)
+        # 每个 (rank, worker) 用不同种子: 旧逻辑只用 rank, 同一进程内多个 DataLoader worker
+        # 的抽样序列完全相同, 产出相同的 batch (Blackwell 默认 4 worker → 每个 batch 训 4 遍)
+        shard_idx, n_shards = _data_shard(self.rank, self.world_size)
+        rng = random.Random(self.seed * 1000 + shard_idx)
         self._stream_factories = {}  # name -> connect_fn (供读取异常后重连)
 
         # === 初始化: 分为 interleaved (随机) 和 sequential (顺序) 两组 ===
@@ -1729,7 +1813,8 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
 
         # --- HLBD (本地, 循环采样): 始终 interleaved ---
         hlbd_texts = self._load_hlbd()
-        hlbd_idx = 0
+        # 各分片从 HLBD 列表的不同位置开始, 避免 worker 间打包出相同的块
+        hlbd_idx = (len(hlbd_texts) * shard_idx // n_shards) if hlbd_texts else 0
         if hlbd_texts and self.weights.get("hlbd", 0) > 0:
             interleaved_names.append("hlbd")
             interleaved_weights.append(self.weights["hlbd"])
@@ -1929,6 +2014,96 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                 chunks = self._tokenize_and_chunk(text)
                 for chunk in chunks:
                     yield {"input_ids": chunk[:-1], "labels": chunk[1:]}
+
+
+class SFTPackedDataset(torch.utils.data.IterableDataset):
+    """
+    监督微调 (SFT) 数据集: 对话模板 + 只对助手回答计算 loss + 打包。
+
+    模板 (与推理时一致):
+        用户：{问1}\\n助手：{答1}<eos>\\n用户：{问2}\\n助手：{答2}<eos>
+    "用户：…助手：" 部分的 label 为 -100 (不学怎么提问), 只学回答内容和结尾的 <eos>
+    (学会说完就停)。各段分别编码再拼接, 保证与推理时 encode("用户：…\\n助手：") 的切分一致。
+
+    多条对话以 ≤max_seq_len 的块打包; 超长对话截断, 截断后没有可训练 token 的丢弃。
+    数据按 (rank × DataLoader worker) 分片, 每轮 (epoch) 用不同种子重新打乱, 无限循环。
+    """
+
+    def __init__(self, tokenizer, max_seq_len: int, sft_spec: str,
+                 user_tag: str = "用户：", assistant_tag: str = "助手：",
+                 seed: int = 42, rank: int = 0, world_size: int = 1):
+        super().__init__()
+        self.tokenizer = tokenizer
+        self.max_seq_len = max_seq_len
+        self.user_tag = user_tag
+        self.assistant_tag = assistant_tag
+        self.seed = seed
+        self.rank = rank
+        self.world_size = world_size
+        self.examples = self._encode_all(load_sft_conversations(sft_spec))
+        if not self.examples:
+            raise ValueError("SFT 数据编码后为空 (全部超长或没有回答?)")
+        n_tok = sum(len(t) for t, _ in self.examples)
+        n_train = sum(sum(m) for _, m in self.examples)
+        logger.info(f"SFT 数据: {len(self.examples)} 条对话, 平均 {n_tok / len(self.examples):.0f} token, "
+                    f"可训练 (助手回答) 占 {n_train / max(n_tok, 1):.1%}")
+
+    def _ids(self, text: str) -> List[int]:
+        ids = self.tokenizer.encode(text)
+        if isinstance(ids, torch.Tensor):
+            ids = ids.reshape(-1).tolist()
+        return list(ids)
+
+    def _encode_all(self, convs):
+        eos = self.tokenizer.eos_token_id
+        limit = self.max_seq_len + 1  # 块长 = 输入 max_seq_len + 1 个移位目标
+        out, truncated = [], 0
+        for turns in convs:
+            toks: List[int] = []
+            mask: List[bool] = []  # True = 该 token 作为预测目标参与 loss
+            for i, (q, a) in enumerate(turns):
+                prefix = ("\n" if i else "") + f"{self.user_tag}{q}\n{self.assistant_tag}"
+                p_ids = self._ids(prefix)
+                a_ids = self._ids(a) + [eos]
+                toks += p_ids; mask += [False] * len(p_ids)
+                toks += a_ids; mask += [True] * len(a_ids)
+            if len(toks) > limit:
+                toks, mask = toks[:limit], mask[:limit]
+                truncated += 1
+            if any(mask[1:]):  # 第 0 个 token 不会作为目标
+                out.append((toks, mask))
+        if truncated:
+            logger.info(f"SFT: {truncated} 条对话超过 {limit} token 被截断")
+        return out
+
+    def __iter__(self) -> Iterator[Dict[str, torch.Tensor]]:
+        import random
+        shard_idx, n_shards = _data_shard(self.rank, self.world_size)
+        limit = self.max_seq_len + 1
+        epoch = 0
+        while True:
+            order = list(range(len(self.examples)))
+            random.Random(self.seed * 1000 + epoch).shuffle(order)  # 各分片同序, 再按分片取子集
+            mine = order[shard_idx::n_shards] or order  # 数据比分片还少时退化为全量
+            toks: List[int] = []
+            mask: List[bool] = []
+            for j in mine:
+                t, mk = self.examples[j]
+                if toks and len(toks) + len(t) > limit:
+                    yield self._make(toks, mask)
+                    toks, mask = [], []
+                toks = toks + t
+                mask = mask + mk
+            if len(toks) >= 2:
+                yield self._make(toks, mask)
+            epoch += 1
+
+    @staticmethod
+    def _make(toks: List[int], mask: List[bool]) -> Dict[str, torch.Tensor]:
+        t = torch.tensor(toks, dtype=torch.long)
+        m = torch.tensor(mask, dtype=torch.bool)
+        labels = torch.where(m[1:], t[1:], torch.full_like(t[1:], -100))
+        return {"input_ids": t[:-1], "labels": labels}
 
 
 def quickcook_collate_fn(
@@ -3709,6 +3884,14 @@ def parse_args():
     parser.add_argument("--weight-code", type=float, default=0.05,
                         help="GitHub Code 采样权重 (默认 0.05, 需 --use-code)")
     # 顺序遍历 vs 随机交替
+    # --- SFT (监督微调) ---
+    parser.add_argument("--sft-data", type=str, default=None,
+                        help="SFT 对话数据 (JSON 列表或 JSONL; 逗号分隔多文件, '*N' 上采样)。"
+                             "指定后进入 SFT 模式: 只用这些对话, 只对助手回答计算 loss。"
+                             "支持 prompt/response、instruction/input/output、ShareGPT conversations、"
+                             "OpenAI messages 格式。通常配合 --resume 从预训练检查点开始")
+    parser.add_argument("--sft-user-tag", type=str, default="用户：", help="SFT 模板的用户前缀")
+    parser.add_argument("--sft-assistant-tag", type=str, default="助手：", help="SFT 模板的助手前缀")
     parser.add_argument("--wiki-langs", type=str, nargs="+", default=["en"],
                         help="Wikipedia 语言 (wikipedia-monthly 的 latest.<lang>), 如 --wiki-langs en zh; "
                              "--weight-wiki 在各语言间平分")
@@ -4413,35 +4596,50 @@ def main():
         "code": args.weight_code,
     }
 
-    train_dataset = InterleavedStreamDataset(
-        tokenizer=tokenizer,
-        max_seq_len=args.max_seq_len,
-        weights=weights,
-        hlbd_path=args.hlbd_path,
-        datasets_dir=args.datasets_dir,
-        use_c4=not args.no_c4,
-        use_mc4_zh=not args.no_mc4,
-        use_fineweb=not args.no_fineweb,
-        use_bookcorpus=args.use_bookcorpus,
-        use_cosmopedia=args.use_cosmopedia,
-        cosmopedia_subset=args.cosmopedia_subset,
-        use_prolong=args.use_prolong,
-        prolong_path=args.prolong_path,
-        prolong_subsets=args.prolong_subsets,
-        use_wiki=args.use_wiki,
-        use_arxiv=args.use_arxiv,
-        use_finemath=args.use_finemath,
-        finemath_config=args.finemath_config,
-        use_code=args.use_code,
-        code_languages=args.code_languages,
-        wiki_mode=args.wiki_mode,
-        wiki_langs=args.wiki_langs,
-        arxiv_mode=args.arxiv_mode,
-        code_mode=args.code_mode,
-        seed=args.seed,
-        rank=rank,
-        world_size=world_size,
-    )
+    if args.sft_data:
+        # SFT 模式: 对话数据, 只对助手回答算 loss; 不使用预训练数据源
+        if not args.resume:
+            logger.warning("SFT 模式未指定 --resume: 将从随机初始化开始微调, 通常应从预训练检查点续训")
+        train_dataset = SFTPackedDataset(
+            tokenizer=tokenizer,
+            max_seq_len=args.max_seq_len,
+            sft_spec=args.sft_data,
+            user_tag=args.sft_user_tag,
+            assistant_tag=args.sft_assistant_tag,
+            seed=args.seed,
+            rank=rank,
+            world_size=world_size,
+        )
+    else:
+        train_dataset = InterleavedStreamDataset(
+            tokenizer=tokenizer,
+            max_seq_len=args.max_seq_len,
+            weights=weights,
+            hlbd_path=args.hlbd_path,
+            datasets_dir=args.datasets_dir,
+            use_c4=not args.no_c4,
+            use_mc4_zh=not args.no_mc4,
+            use_fineweb=not args.no_fineweb,
+            use_bookcorpus=args.use_bookcorpus,
+            use_cosmopedia=args.use_cosmopedia,
+            cosmopedia_subset=args.cosmopedia_subset,
+            use_prolong=args.use_prolong,
+            prolong_path=args.prolong_path,
+            prolong_subsets=args.prolong_subsets,
+            use_wiki=args.use_wiki,
+            use_arxiv=args.use_arxiv,
+            use_finemath=args.use_finemath,
+            finemath_config=args.finemath_config,
+            use_code=args.use_code,
+            code_languages=args.code_languages,
+            wiki_mode=args.wiki_mode,
+            wiki_langs=args.wiki_langs,
+            arxiv_mode=args.arxiv_mode,
+            code_mode=args.code_mode,
+            seed=args.seed,
+            rank=rank,
+            world_size=world_size,
+        )
 
     # DataLoader 并行度: Blackwell 自动覆盖; 其余场景遵从 CLI 参数 (默认 0)
     # num_workers>=1 会 fork 子进程并写 /dev/shm; 登录节点 /dev/shm 常被占满

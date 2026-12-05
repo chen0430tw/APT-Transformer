@@ -65,7 +65,15 @@ class APTDatasetPreparator:
                 'hf_name': 'm-a-p/COIG-CQIA',
                 'stage': 'SFT',
                 'desc': '高质量中文指令数据集 (48K样本)',
-                'format_func': self.format_coig_cqia
+                'format_func': self.format_coig_cqia,
+                # 该仓库按来源分成多个子集 (ruozhiba / zhihu / wiki ...), 必须逐个指定 config 加载
+                'all_configs': True,
+            },
+            'belle-multiturn': {
+                'hf_name': 'BelleGroup/multiturn_chat_0.8M',
+                'stage': 'SFT',
+                'desc': '中文多轮对话 (0.8M, instruction 内含 Human:/Assistant: 历史)',
+                'format_func': self.format_belle_multiturn
             },
             's1k': {
                 'hf_name': 'simplescaling/s1K-1.1',
@@ -141,6 +149,32 @@ class APTDatasetPreparator:
             if formatted_item['prompt'] and formatted_item['response']:
                 formatted_data.append(formatted_item)
 
+        return formatted_data
+
+    def format_belle_multiturn(self, dataset) -> List[Dict[str, Any]]:
+        """
+        BelleGroup/multiturn_chat_0.8M 格式转换
+
+        输入: {'instruction': 'Human:问1\\nAssistant: 答1\\nHuman:问2\\nAssistant:', 'input': '', 'output': '答2'}
+        输出 (SFT, OpenAI messages 格式, pretrain_quickcook --sft-data 可直接读取):
+        {'messages': [{'role': 'user', 'content': 问1}, {'role': 'assistant', 'content': 答1}, ...]}
+        """
+        import re
+        split_re = re.compile(r"(Human|Assistant):")
+        formatted_data = []
+        for item in tqdm(dataset, desc="格式化Belle多轮对话"):
+            text = (item.get('instruction') or '') + (item.get('output') or '')
+            parts = split_re.split(text)
+            # parts = ['', 'Human', 问1, 'Assistant', 答1, ...]
+            messages = []
+            for role, content in zip(parts[1::2], parts[2::2]):
+                content = content.strip()
+                if not content:
+                    continue
+                messages.append({'role': 'user' if role == 'Human' else 'assistant', 'content': content})
+            # 必须以助手回答结尾, 且至少一问一答
+            if len(messages) >= 2 and messages[-1]['role'] == 'assistant':
+                formatted_data.append({'messages': messages, 'source': 'belle-multiturn'})
         return formatted_data
 
     def format_s1k(self, dataset) -> List[Dict[str, Any]]:
@@ -307,20 +341,34 @@ class APTDatasetPreparator:
         print_header(f"下载数据集: {config['desc']}")
 
         try:
-            # 下载数据集
             print_info(f"从HuggingFace下载: {config['hf_name']}")
-            dataset = load_dataset(config['hf_name'], split=split)
+            if config.get('all_configs'):
+                # 多子集数据集: 逐个子集加载并转换, source 记为子集名 (如 ruozhiba)
+                from datasets import get_dataset_config_names
+                formatted_data = []
+                for sub in get_dataset_config_names(config['hf_name']):
+                    sub_ds = load_dataset(config['hf_name'], sub, split=split)
+                    sub_items = config['format_func'](sub_ds)
+                    for item in sub_items:
+                        item['source'] = sub
+                    print_info(f"  子集 {sub}: {len(sub_items)} 样本")
+                    formatted_data.extend(sub_items)
+                if max_samples and len(formatted_data) > max_samples:
+                    print_info(f"限制样本数: {len(formatted_data)} -> {max_samples}")
+                    formatted_data = formatted_data[:max_samples]
+            else:
+                dataset = load_dataset(config['hf_name'], split=split)
 
-            # 限制样本数
-            if max_samples and len(dataset) > max_samples:
-                print_info(f"限制样本数: {len(dataset)} -> {max_samples}")
-                dataset = dataset.select(range(max_samples))
+                # 限制样本数
+                if max_samples and len(dataset) > max_samples:
+                    print_info(f"限制样本数: {len(dataset)} -> {max_samples}")
+                    dataset = dataset.select(range(max_samples))
 
-            print_success(f"下载完成: {len(dataset)} 样本")
+                print_success(f"下载完成: {len(dataset)} 样本")
 
-            # 格式转换
-            print_info("开始格式转换...")
-            formatted_data = config['format_func'](dataset)
+                # 格式转换
+                print_info("开始格式转换...")
+                formatted_data = config['format_func'](dataset)
             print_success(f"格式转换完成: {len(formatted_data)} 样本")
 
             # 保存到文件
@@ -348,8 +396,9 @@ class APTDatasetPreparator:
             task_types = {}
             sources = {}
             for item in data:
-                task_type = item.get('task_type', 'unknown')
-                source = item.get('source', 'unknown')
+                # task_type 在非流式加载时是 dict (如 {'major': [...], 'minor': [...]}), 不能直接当键
+                task_type = str(item.get('task_type', 'unknown'))
+                source = str(item.get('source', 'unknown'))
                 task_types[task_type] = task_types.get(task_type, 0) + 1
                 sources[source] = sources.get(source, 0) + 1
 
@@ -482,7 +531,7 @@ def main():
 
     # 数据集选择
     parser.add_argument('--all', action='store_true', help='下载所有推荐数据集')
-    parser.add_argument('--sft', action='store_true', help='下载SFT数据集 (COIG-CQIA)')
+    parser.add_argument('--sft', action='store_true', help='下载SFT数据集 (COIG-CQIA + Belle 多轮对话)')
     parser.add_argument('--dpo', action='store_true', help='下载DPO数据集 (HH-RLHF, UltraFeedback)')
     parser.add_argument('--cot', action='store_true', help='下载CoT数据集 (s1K)')
     parser.add_argument('--safety', action='store_true', help='下载安全对齐数据集')
@@ -496,6 +545,8 @@ def main():
                         help='输出目录 (默认: ./data/apt_datasets)')
     parser.add_argument('--max-samples', type=int, default=None,
                         help='每个数据集最大样本数 (默认: 全部)')
+    parser.add_argument('--belle-max-samples', type=int, default=100000,
+                        help='Belle 多轮对话最大样本数 (默认: 100000, 全量 0.8M)')
 
     args = parser.parse_args()
 
@@ -505,6 +556,7 @@ def main():
     # 执行下载
     if args.all or args.sft:
         preparator.download_and_process('coig-cqia', max_samples=args.max_samples)
+        preparator.download_and_process('belle-multiturn', max_samples=args.belle_max_samples)
 
     if args.all or args.cot:
         preparator.download_and_process('s1k', max_samples=args.max_samples)
