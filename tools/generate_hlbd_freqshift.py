@@ -131,6 +131,49 @@ SVO = [
     ("蜜蜂", "蛰伤", "小狗"), ("小刚", "踢进", "足球"),
 ]
 
+# 动词元素 × 实体类型: (动词, 可作主语的实体, 可作宾语的实体) — 组合生成几百组主谓宾 (只配语义说得通的类别)
+_KIDS = ["小明", "小红", "小刚", "小丽", "弟弟", "妹妹"]
+_ADULTS = ["妈妈", "爸爸", "爷爷", "奶奶", "哥哥", "姐姐"]
+_PEOPLE = _KIDS + _ADULTS + ["我", "他", "她"]
+VERB_FRAMES = [
+    ("打破", _PEOPLE + ["小猫", "小狗"], ["杯子", "碗", "盘子", "花瓶", "镜子", "窗户玻璃"]),
+    ("吃完", _PEOPLE, ["蛋糕", "面包", "苹果", "饺子", "米饭", "西瓜"]),
+    ("洗干净", _ADULTS + ["我"], ["衣服", "袜子", "碗", "盘子", "床单", "苹果"]),
+    ("写完", _KIDS + ["我", "他", "她"], ["作业", "日记", "信", "作文"]),
+    ("读完", _PEOPLE, ["这本书", "报纸", "故事书", "那封信"]),
+    ("关上", _PEOPLE + ["大风"], ["门", "窗户", "抽屉"]),
+    ("打开", _PEOPLE, ["门", "窗户", "抽屉", "箱子", "电视"]),
+    ("吹倒", ["大风", "台风"], ["大树", "篱笆", "广告牌", "自行车"]),
+    ("打湿", ["雨水", "大雨", "海浪"], ["衣服", "头发", "书包", "鞋子"]),
+    ("晒干", ["太阳"], ["衣服", "被子", "稻谷", "毛巾"]),
+    ("修好", ["爸爸", "哥哥", "爷爷", "师傅", "工人"], ["自行车", "电脑", "手表", "椅子", "水管"]),
+    ("弄丢", _PEOPLE, ["钥匙", "手套", "钱包", "雨伞", "铅笔"]),
+    ("抓住", ["猫", "小猫"], ["老鼠"]), ("抓住", ["警察"], ["小偷"]), ("抓住", _KIDS, ["蝴蝶", "蜻蜓", "小鱼"]),
+    ("送来", ["邮递员", "快递员"], ["信", "包裹", "报纸"]),
+    ("叼走", ["小狗", "小猫", "老鹰", "乌鸦"], ["拖鞋", "骨头", "小鱼", "面包", "小鸡"]),
+    ("打扫干净", _PEOPLE + ["同学们"], ["教室", "房间", "院子", "厨房"]),
+    ("做好", ["妈妈", "奶奶", "爸爸", "厨师"], ["饭菜", "蛋糕", "饺子", "早饭"]),
+    ("搬走", _ADULTS + ["工人"], ["桌子", "椅子", "箱子", "沙发"]),
+    ("擦干净", _PEOPLE, ["桌子", "窗户", "黑板", "皮鞋"]),
+    ("喝完", _PEOPLE, ["牛奶", "果汁", "那杯水", "汤"]),
+    ("剪断", _ADULTS, ["绳子", "电线"]),
+    ("撕破", _KIDS + ["小狗"], ["纸", "作业本", "衣服", "画"]),
+    ("推倒", _KIDS + ["大风"], ["积木", "篱笆"]),
+    ("救出", ["消防员"], ["小猫", "孩子", "老人"]),
+    ("治好", ["医生"], ["病人", "奶奶的病"]),
+    ("表扬", ["老师", "妈妈"], ["学生", "小明", "小红"]),
+    ("批评", ["老师"], ["学生", "小刚"]),
+    ("借走", _PEOPLE, ["书", "雨伞", "自行车", "铅笔"]),
+    ("种下", ["爷爷", "农民", "同学们"], ["树苗", "种子", "玉米"]),
+    ("收割完", ["农民"], ["麦子", "稻子"]),
+    ("挂上", ["妈妈", "姐姐"], ["窗帘", "灯笼", "画"]),
+    ("点燃", ["爸爸", "哥哥"], ["蜡烛", "鞭炮"]),
+    ("吓跑", ["小狗", "小猫"], ["小鸟", "鸽子"]),
+    ("咬坏", ["老鼠", "小狗"], ["鞋子", "电线", "书包"]),
+    ("冲走", ["洪水", "大水"], ["小桥", "木头"]),
+    ("融化", ["太阳", "阳光"], ["积雪", "冰块"]),
+]
+
 # (原因, 结果)
 CAUSES = [
     ("下雨了", "地面湿了"), ("天气太冷", "湖面结冰了"), ("他没吃早饭", "他上午很饿"), ("闹钟没响", "他迟到了"),
@@ -183,13 +226,48 @@ def block_attribute():
     return lines, {}
 
 
-def block_facts(skip_questions):
-    """复用常识反训练的事实库, 正=s→o, 反=o→s, 合=同一行双向。常识反训练留出集里的事实跳过。"""
+def _load_cs_facts():
     path = ROOT / "tools" / "generate_hlbd_commonsense_reverse.py"
     spec = importlib.util.spec_from_file_location("hlbd_cs_rev", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    facts = mod.build_facts(random.Random(42)) + mod.build_facts(random.Random(43), mod.EXTRA_TABLES)
+    return mod.build_facts(random.Random(42)) + mod.build_facts(random.Random(43), mod.EXTRA_TABLES)
+
+
+# 关系元素名: 回忆三元组〔实体｜关系｜实体〕中间那一格
+RELATION_ELEMENT = {
+    "capital": "首都", "work": "作者", "person": "称号", "superlative": "之最", "formula": "化学式",
+    "element": "元素符号", "food": "主要食物", "year": "年份", "invention": "成就", "quantity": "数量",
+}
+
+
+def block_recall(skip_questions):
+    """先回忆、再换方向 (三元组回忆链)。
+    常识题按 s→o 方向问 (中国的首都是哪里？), 模型记住的却常常只有百科方向 (北京是中国的首都)。
+    答案先写出百科方向的三元组和陈述, 再推出所问方向:
+      问题: 中国的首都是哪里？ -> 答案: 回忆〔北京｜首都｜中国〕北京是中国的首都。所以中国的首都是北京。
+    三元组按百科方向排 (o｜关系元素｜s), 与 HLBD 关系卡 "实体 -> 关系: 实体" 一致。
+    只用常识反训练留出集以外的事实; 留出事实正是评估: 训练里只有它们的百科方向, 看模型能否靠回忆链答出反问。"""
+    lines = []
+    for f in _load_cs_facts():
+        if any(q in skip_questions for q, _ in f.s2o_q):
+            continue
+        if not (f.s2o_anchor and f.o2s_anchor and f.s2o_q) or f.rel in ("definition", "category"):
+            continue
+        if f.rel == "person":
+            zheng, fan, (q, _) = f.s2o_anchor[-1], f.o2s_anchor[-1], f.s2o_q[-1]
+        else:
+            zheng, fan, (q, _) = f.s2o_anchor[0], f.o2s_anchor[0], f.s2o_q[0]
+        rel = RELATION_ELEMENT.get(f.rel)
+        if f.rel == "province":
+            rel = f.card[0].split("-> ")[1].split(":")[0]      # 省会 / 首府
+        lines.append(qa(q, f"回忆〔{f.o}｜{rel}｜{f.s}〕{fan}所以{zheng}"))
+    return lines, {}
+
+
+def block_facts(skip_questions):
+    """复用常识反训练的事实库, 正=s→o, 反=o→s, 合=同一行双向。常识反训练留出集里的事实跳过。"""
+    facts = _load_cs_facts()
     lines, skipped = [], 0
     for f in facts:
         if any(q in skip_questions for q, _ in f.s2o_q):
@@ -327,10 +405,31 @@ def block_position(rng, n_lr, n_q, holdout_frac):
     return lines, {"举一反三_方位": hold}
 
 
-def block_svo(rng, holdout_frac):
+def svo_combos(r, n):
+    """动词元素 × 实体类型 组合出主谓宾: 每个动词只配语义说得通的主语类和宾语类, 再随机抽 n 组。"""
+    combos = set()
+    for verb, subs, objs in VERB_FRAMES:
+        for s in subs:
+            for o in objs:
+                if s != o:
+                    combos.add((s, verb, o))
+    combos = sorted(combos)
+    r.shuffle(combos)
+    return combos[:n]
+
+
+def block_svo(rng, holdout_frac, n_combo=0, seed=0):
     items = list(SVO)
-    rng.shuffle(items)
+    rng.shuffle(items)          # 与扩充前消耗同样的随机数, 后面各块的留出不变
     k = round(len(items) * holdout_frac)
+    if n_combo:
+        # 手写清单的留出/训练划分保持不变; 组合出来的新三元组用独立随机数另外划分, 且不与手写清单重复
+        r2 = random.Random(seed + 7)
+        hand = set(items)
+        extra = [c for c in svo_combos(r2, n_combo + len(hand)) if c not in hand][:n_combo]
+        k2 = round(len(extra) * holdout_frac)
+        items = items[:k] + extra[:k2] + items[k:] + extra[k2:]
+        k += k2
     lines, hold = [], []
     for idx, (s, v, o) in enumerate(items):
         zheng, fan, he = f"{s}{v}了{o}。", f"{o}被{s}{v}了。", f"{s}把{o}{v}了。"
@@ -422,6 +521,8 @@ def main():
                     help="常识反训练留出集: 其中的事实不写进本数据集, 避免两份数据一起训练时泄漏")
     ap.add_argument("--holdout-frac", type=float, default=0.15)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--svo-combos", type=int, default=600, help="动词元素 × 实体类型组合生成的主谓宾数 (0=只用手写清单)")
+    ap.add_argument("--no-recall", dest="recall", action="store_false", help="不生成三元组回忆链问答")
     args = ap.parse_args()
     rng = random.Random(args.seed)
 
@@ -447,11 +548,13 @@ def main():
     add("比较", block_compare(rng, args.holdout_frac))
     add("亲属", block_kinship(rng, n_train=900, n_hold=150))
     add("方位", block_position(rng, n_lr=360, n_q=240, holdout_frac=args.holdout_frac))
-    add("句式", block_svo(rng, args.holdout_frac))
+    add("句式", block_svo(rng, args.holdout_frac, n_combo=args.svo_combos, seed=args.seed))
     add("因果", block_cause())
     add("类属", block_category(rng))
     add("整体", block_part_whole())
     add("算术", block_arith(rng, n_add=500, n_mul=121, holdout_frac=args.holdout_frac))
+    if args.recall:
+        add("回忆", block_recall(skip_q))
 
     # 留出泄漏检查: 留出组合的正反两种说法都不能出现在任何训练行里 (数字两侧不能紧挨数字, 避免 7比3大 误配 17比3大)
     all_lines = [l for ls in blocks.values() for l in ls]
