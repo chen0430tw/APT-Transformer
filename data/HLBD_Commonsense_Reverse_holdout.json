@@ -4,8 +4,9 @@
     "source": "data\\HLBD_Commonsense_Reverse.txt",
     "probe_facts": "holdout",
     "reverse_train": "tagged",
+    "fact_set": "all",
     "seed": 42,
-    "total_samples": 133,
+    "total_samples": 253,
     "modules": [
       "反向续写_capital",
       "反向续写_element",
@@ -36,709 +37,1562 @@
       {
         "input": "中国的首都是",
         "output": "北京",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "日本的首都是",
         "output": "东京",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "法国的首都是",
         "output": "巴黎",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "美国的首都是",
         "output": "华盛顿",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "英国的首都是",
         "output": "伦敦",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "俄罗斯的首都是",
         "output": "莫斯科",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "朝鲜的首都是",
         "output": "平壤",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "土耳其的首都是",
         "output": "安卡拉",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "瑞典的首都是",
         "output": "斯德哥尔摩",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "波兰的首都是",
         "output": "华沙",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "智利的首都是",
         "output": "圣地亚哥",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "老挝的首都是",
         "output": "万象",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "孟加拉国的首都是",
+        "output": "达卡",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "乌兹别克斯坦的首都是",
+        "output": "塔什干",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "阿塞拜疆的首都是",
+        "output": "巴库",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "格鲁吉亚的首都是",
+        "output": "第比利斯",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "罗马尼亚的首都是",
+        "output": "布加勒斯特",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "摩洛哥的首都是",
+        "output": "拉巴特",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "哥伦比亚的首都是",
+        "output": "波哥大",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "文莱的首都是",
+        "output": "斯里巴加湾市",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_element": [
       {
         "input": "铝的元素符号是",
         "output": "Al",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "汞的元素符号是",
         "output": "Hg",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "氯的元素符号是",
         "output": "Cl",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "锰的元素符号是",
+        "output": "Mn",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "钨的元素符号是",
+        "output": "W",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "碘的元素符号是",
+        "output": "I",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_food": [
       {
         "input": "大熊猫主要以",
         "output": "竹子",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "蚕主要以",
         "output": "桑叶",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "海獭主要以",
+        "output": "海胆和贝类",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_formula": [
       {
         "input": "水的化学式是",
         "output": "H2O",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "氨气的化学式是",
         "output": "NH3",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "硫酸的化学式是",
         "output": "H2SO4",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "硝酸的化学式是",
         "output": "HNO3",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "乙醇的化学式是",
+        "output": "C2H5OH",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "硫酸铜的化学式是",
+        "output": "CuSO4",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "一氧化氮的化学式是",
+        "output": "NO",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_invention": [
       {
         "input": "相对论是",
         "output": "爱因斯坦",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "青霉素是",
         "output": "弗莱明",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "浮力定律是",
+        "output": "阿基米德",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "遗传定律是",
+        "output": "孟德尔",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "量子假说是",
+        "output": "普朗克",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_person": [
       {
         "input": "张衡是东汉著名的",
         "output": "科学家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "牛顿是英国著名的",
         "output": "物理学家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "贝多芬是德国著名的",
         "output": "作曲家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "李清照是宋代著名的",
+        "output": "词人",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "韩愈是唐代著名的",
+        "output": "文学家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "张骞是西汉著名的",
+        "output": "外交家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "曹操是东汉末年著名的",
+        "output": "政治家和军事家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "孙中山是中国近代著名的",
+        "output": "革命家",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_province": [
       {
         "input": "辽宁的省会是",
         "output": "沈阳",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "海南的省会是",
         "output": "海口",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "广西的首府是",
         "output": "南宁",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "新疆的首府是",
         "output": "乌鲁木齐",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       }
     ],
     "反向续写_quantity": [
       {
         "input": "一周有",
         "output": "7天",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       }
     ],
     "反向续写_superlative": [
       {
         "input": "中国最长的河流是",
         "output": "长江",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "世界上最高的山峰是",
         "output": "珠穆朗玛峰",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "太阳系中最大的行星是",
         "output": "木星",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "人体最大的器官是",
         "output": "皮肤",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "太阳系中最小的行星是",
         "output": "水星",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "人体最坚硬的物质是",
         "output": "牙釉质",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "自然界最硬的物质是",
         "output": "金刚石",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "密度最小的气体是",
         "output": "氢气",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
+      },
+      {
+        "input": "中国最大的沙漠是",
+        "output": "塔克拉玛干沙漠",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "中国最大的高原是",
+        "output": "青藏高原",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上最深的湖泊是",
+        "output": "贝加尔湖",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上面积最小的大洲是",
+        "output": "大洋洲",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上最高的建筑是",
+        "output": "哈利法塔",
+        "covered_by_reverse": true,
+        "extra": true
       }
     ],
     "反向续写_work": [
       {
         "input": "《红楼梦》的作者是",
         "output": "曹雪芹",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《西游记》的作者是",
         "output": "吴承恩",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《子夜》的作者是",
         "output": "茅盾",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《雷雨》的作者是",
         "output": "曹禺",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《边城》的作者是",
         "output": "沈从文",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《天工开物》的作者是",
         "output": "宋应星",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《傲慢与偏见》的作者是",
         "output": "简·奥斯汀",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "《鲁滨逊漂流记》的作者是",
+        "output": "笛福",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《双城记》的作者是",
+        "output": "狄更斯",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《基督山伯爵》的作者是",
+        "output": "大仲马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《三个火枪手》的作者是",
+        "output": "大仲马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《童年》的作者是",
+        "output": "高尔基",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《奥德赛》的作者是",
+        "output": "荷马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《理想国》的作者是",
+        "output": "柏拉图",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《君主论》的作者是",
+        "output": "马基雅维利",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《飘》的作者是",
+        "output": "玛格丽特·米切尔",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《雪国》的作者是",
+        "output": "川端康成",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《羊脂球》的作者是",
+        "output": "莫泊桑",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向续写_year": [
       {
         "input": "辛亥革命爆发于",
         "output": "1911年",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "香港回归祖国于",
         "output": "1997年",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "中国恢复联合国合法席位于",
+        "output": "1971年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "苏联解体于",
+        "output": "1991年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "北京举办冬季奥运会于",
+        "output": "2022年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "西汉建立于",
+        "output": "公元前202年",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_capital": [
       {
         "input": "中国的首都是哪里？",
         "output": "北京",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "中国的首都是哪座城市？",
         "output": "北京",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "日本的首都是哪里？",
         "output": "东京",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "日本的首都是哪座城市？",
         "output": "东京",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "法国的首都是哪里？",
         "output": "巴黎",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "法国的首都是哪座城市？",
         "output": "巴黎",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "美国的首都是哪里？",
         "output": "华盛顿",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "美国的首都是哪座城市？",
         "output": "华盛顿",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "英国的首都是哪里？",
         "output": "伦敦",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "英国的首都是哪座城市？",
         "output": "伦敦",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "俄罗斯的首都是哪里？",
         "output": "莫斯科",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "俄罗斯的首都是哪座城市？",
         "output": "莫斯科",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "朝鲜的首都是哪里？",
         "output": "平壤",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "朝鲜的首都是哪座城市？",
         "output": "平壤",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "土耳其的首都是哪里？",
         "output": "安卡拉",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "土耳其的首都是哪座城市？",
         "output": "安卡拉",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "瑞典的首都是哪里？",
         "output": "斯德哥尔摩",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "瑞典的首都是哪座城市？",
         "output": "斯德哥尔摩",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "波兰的首都是哪里？",
         "output": "华沙",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "波兰的首都是哪座城市？",
         "output": "华沙",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "智利的首都是哪里？",
         "output": "圣地亚哥",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "智利的首都是哪座城市？",
         "output": "圣地亚哥",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "老挝的首都是哪里？",
         "output": "万象",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "老挝的首都是哪座城市？",
         "output": "万象",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "孟加拉国的首都是哪里？",
+        "output": "达卡",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "孟加拉国的首都是哪座城市？",
+        "output": "达卡",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "乌兹别克斯坦的首都是哪里？",
+        "output": "塔什干",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "乌兹别克斯坦的首都是哪座城市？",
+        "output": "塔什干",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "阿塞拜疆的首都是哪里？",
+        "output": "巴库",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "阿塞拜疆的首都是哪座城市？",
+        "output": "巴库",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "格鲁吉亚的首都是哪里？",
+        "output": "第比利斯",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "格鲁吉亚的首都是哪座城市？",
+        "output": "第比利斯",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "罗马尼亚的首都是哪里？",
+        "output": "布加勒斯特",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "罗马尼亚的首都是哪座城市？",
+        "output": "布加勒斯特",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "摩洛哥的首都是哪里？",
+        "output": "拉巴特",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "摩洛哥的首都是哪座城市？",
+        "output": "拉巴特",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "哥伦比亚的首都是哪里？",
+        "output": "波哥大",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "哥伦比亚的首都是哪座城市？",
+        "output": "波哥大",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "文莱的首都是哪里？",
+        "output": "斯里巴加湾市",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "文莱的首都是哪座城市？",
+        "output": "斯里巴加湾市",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_element": [
       {
         "input": "铝的元素符号是什么？",
         "output": "Al",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "汞的元素符号是什么？",
         "output": "Hg",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "氯的元素符号是什么？",
         "output": "Cl",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "锰的元素符号是什么？",
+        "output": "Mn",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "钨的元素符号是什么？",
+        "output": "W",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "碘的元素符号是什么？",
+        "output": "I",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_food": [
       {
         "input": "大熊猫主要吃什么？",
         "output": "竹子",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "蚕主要吃什么？",
         "output": "桑叶",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "海獭主要吃什么？",
+        "output": "海胆和贝类",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_formula": [
       {
         "input": "水的化学式是什么？",
         "output": "H2O",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "氨气的化学式是什么？",
         "output": "NH3",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "硫酸的化学式是什么？",
         "output": "H2SO4",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "硝酸的化学式是什么？",
         "output": "HNO3",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "乙醇的化学式是什么？",
+        "output": "C2H5OH",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "硫酸铜的化学式是什么？",
+        "output": "CuSO4",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "一氧化氮的化学式是什么？",
+        "output": "NO",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_invention": [
       {
         "input": "相对论是谁提出的？",
         "output": "爱因斯坦",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "青霉素是谁发现的？",
         "output": "弗莱明",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "浮力定律是谁发现的？",
+        "output": "阿基米德",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "遗传定律是谁发现的？",
+        "output": "孟德尔",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "量子假说是谁提出的？",
+        "output": "普朗克",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_person": [
       {
         "input": "张衡是做什么的？",
         "output": "科学家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "张衡是哪个时代或国家的人？",
         "output": "东汉",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "张衡有什么称号或身份？",
         "output": "地动仪的发明者",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "牛顿是做什么的？",
         "output": "物理学家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "牛顿是哪个时代或国家的人？",
         "output": "英国",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "牛顿有什么称号或身份？",
         "output": "提出万有引力定律的科学家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "贝多芬是做什么的？",
         "output": "作曲家",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "贝多芬是哪个时代或国家的人？",
         "output": "德国",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "贝多芬有什么称号或身份？",
         "output": "乐圣",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "李清照是做什么的？",
+        "output": "词人",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "李清照是哪个时代或国家的人？",
+        "output": "宋代",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "李清照有什么称号或身份？",
+        "output": "易安居士",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "韩愈是做什么的？",
+        "output": "文学家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "韩愈是哪个时代或国家的人？",
+        "output": "唐代",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "韩愈有什么称号或身份？",
+        "output": "唐宋八大家之首",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "张骞是做什么的？",
+        "output": "外交家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "张骞是哪个时代或国家的人？",
+        "output": "西汉",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "张骞有什么称号或身份？",
+        "output": "出使西域、开辟丝绸之路的人",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "曹操是做什么的？",
+        "output": "政治家和军事家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "曹操是哪个时代或国家的人？",
+        "output": "东汉末年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "曹操有什么称号或身份？",
+        "output": "魏武帝",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "孙中山是做什么的？",
+        "output": "革命家",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "孙中山是哪个时代或国家的人？",
+        "output": "中国近代",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "孙中山有什么称号或身份？",
+        "output": "中国民主革命的先行者",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_province": [
       {
         "input": "辽宁的省会是哪里？",
         "output": "沈阳",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "辽宁的省会是哪座城市？",
         "output": "沈阳",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "海南的省会是哪里？",
         "output": "海口",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "海南的省会是哪座城市？",
         "output": "海口",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "广西的首府是哪里？",
         "output": "南宁",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "广西的首府是哪座城市？",
         "output": "南宁",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "新疆的首府是哪里？",
         "output": "乌鲁木齐",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "新疆的首府是哪座城市？",
         "output": "乌鲁木齐",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       }
     ],
     "反向问答_quantity": [
       {
         "input": "一周有几天？",
         "output": "7天",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       }
     ],
     "反向问答_superlative": [
       {
         "input": "中国最长的河流是什么？",
         "output": "长江",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "中国最长的河流是哪个？",
         "output": "长江",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "世界上最高的山峰是什么？",
         "output": "珠穆朗玛峰",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "世界上最高的山峰是哪个？",
         "output": "珠穆朗玛峰",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "太阳系中最大的行星是什么？",
         "output": "木星",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "太阳系中最大的行星是哪个？",
         "output": "木星",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "人体最大的器官是什么？",
         "output": "皮肤",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "人体最大的器官是哪个？",
         "output": "皮肤",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "太阳系中最小的行星是什么？",
         "output": "水星",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "太阳系中最小的行星是哪个？",
         "output": "水星",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "人体最坚硬的物质是什么？",
         "output": "牙釉质",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "人体最坚硬的物质是哪个？",
         "output": "牙釉质",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "自然界最硬的物质是什么？",
         "output": "金刚石",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "自然界最硬的物质是哪个？",
         "output": "金刚石",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "密度最小的气体是什么？",
         "output": "氢气",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
       },
       {
         "input": "密度最小的气体是哪个？",
         "output": "氢气",
-        "covered_by_reverse": true
+        "covered_by_reverse": true,
+        "extra": false
+      },
+      {
+        "input": "中国最大的沙漠是什么？",
+        "output": "塔克拉玛干沙漠",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "中国最大的沙漠是哪个？",
+        "output": "塔克拉玛干沙漠",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "中国最大的高原是什么？",
+        "output": "青藏高原",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "中国最大的高原是哪个？",
+        "output": "青藏高原",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上最深的湖泊是什么？",
+        "output": "贝加尔湖",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上最深的湖泊是哪个？",
+        "output": "贝加尔湖",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上面积最小的大洲是什么？",
+        "output": "大洋洲",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上面积最小的大洲是哪个？",
+        "output": "大洋洲",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上最高的建筑是什么？",
+        "output": "哈利法塔",
+        "covered_by_reverse": true,
+        "extra": true
+      },
+      {
+        "input": "世界上最高的建筑是哪个？",
+        "output": "哈利法塔",
+        "covered_by_reverse": true,
+        "extra": true
       }
     ],
     "反向问答_work": [
       {
         "input": "《红楼梦》的作者是谁？",
         "output": "曹雪芹",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《红楼梦》是谁写的？",
         "output": "曹雪芹",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《西游记》的作者是谁？",
         "output": "吴承恩",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《西游记》是谁写的？",
         "output": "吴承恩",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《子夜》的作者是谁？",
         "output": "茅盾",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《子夜》是谁写的？",
         "output": "茅盾",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《雷雨》的作者是谁？",
         "output": "曹禺",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《雷雨》是谁写的？",
         "output": "曹禺",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《边城》的作者是谁？",
         "output": "沈从文",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《边城》是谁写的？",
         "output": "沈从文",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《天工开物》的作者是谁？",
         "output": "宋应星",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《天工开物》是谁写的？",
         "output": "宋应星",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《傲慢与偏见》的作者是谁？",
         "output": "简·奥斯汀",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "《傲慢与偏见》是谁写的？",
         "output": "简·奥斯汀",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "《鲁滨逊漂流记》的作者是谁？",
+        "output": "笛福",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《鲁滨逊漂流记》是谁写的？",
+        "output": "笛福",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《双城记》的作者是谁？",
+        "output": "狄更斯",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《双城记》是谁写的？",
+        "output": "狄更斯",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《基督山伯爵》的作者是谁？",
+        "output": "大仲马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《基督山伯爵》是谁写的？",
+        "output": "大仲马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《三个火枪手》的作者是谁？",
+        "output": "大仲马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《三个火枪手》是谁写的？",
+        "output": "大仲马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《童年》的作者是谁？",
+        "output": "高尔基",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《童年》是谁写的？",
+        "output": "高尔基",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《奥德赛》的作者是谁？",
+        "output": "荷马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《奥德赛》是谁写的？",
+        "output": "荷马",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《理想国》的作者是谁？",
+        "output": "柏拉图",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《理想国》是谁写的？",
+        "output": "柏拉图",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《君主论》的作者是谁？",
+        "output": "马基雅维利",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《君主论》是谁写的？",
+        "output": "马基雅维利",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《飘》的作者是谁？",
+        "output": "玛格丽特·米切尔",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《飘》是谁写的？",
+        "output": "玛格丽特·米切尔",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《雪国》的作者是谁？",
+        "output": "川端康成",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《雪国》是谁写的？",
+        "output": "川端康成",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《羊脂球》的作者是谁？",
+        "output": "莫泊桑",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "《羊脂球》是谁写的？",
+        "output": "莫泊桑",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ],
     "反向问答_year": [
       {
         "input": "辛亥革命爆发是在哪一年？",
         "output": "1911年",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
       },
       {
         "input": "香港回归祖国是在哪一年？",
         "output": "1997年",
-        "covered_by_reverse": false
+        "covered_by_reverse": false,
+        "extra": false
+      },
+      {
+        "input": "中国恢复联合国合法席位是在哪一年？",
+        "output": "1971年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "苏联解体是在哪一年？",
+        "output": "1991年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "北京举办冬季奥运会是在哪一年？",
+        "output": "2022年",
+        "covered_by_reverse": false,
+        "extra": true
+      },
+      {
+        "input": "西汉建立是在哪一年？",
+        "output": "公元前202年",
+        "covered_by_reverse": false,
+        "extra": true
       }
     ]
   }

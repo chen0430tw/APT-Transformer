@@ -16,6 +16,15 @@ This directory contains datasets for APT-Transformer training.
   - `HLBD_Commonsense_Reverse_holdout.json`: 反转泛化留出集 (训练里只出现百科方向), 只用于评估
   - 由 `tools/generate_hlbd_commonsense_reverse.py` 生成; quickcook 用法: `--hlbd-path "...,data/HLBD_Commonsense_Reverse.txt*4"`
 
+- `HLBD_FreqShift.txt` - HLBD 频移思维 (正 / 反 / 合 三式 + 举一反三), 纯文本一行一条
+  - 每条知识写成一行 `正：这是红色的苹果。 反：苹果是红色的。 合：这苹果是红色的。`, 再配两个方向的问答和
+    "题目给出一个方向、问另一个方向" 的举一反三问答
+  - 数据块: 属性 / 常识事实 (复用常识反训练的事实库) / 比较 (大↔小, 早↔晚, 含传递) / 亲属 (父亲↔儿子) /
+    方位 (左↔右, 前↔后, 上↔下) / 句式 (主动↔被动↔把字句) / 因果 / 类属 / 整体与部分 / 算术 (加↔减, 乘↔除)
+  - `HLBD_FreqShift_holdout.json`: 举一反三留出集, 这些组合 (按无序对) 在训练文本里完全不出现, 只用于评估
+  - 常识反训练留出集里的事实不写进本数据集, 两份数据可以一起训练
+  - 由 `tools/generate_hlbd_freqshift.py` 生成; quickcook 用法: `--hlbd-path "...,data/HLBD_FreqShift.txt*8"`
+
 ## Dataset Format
 
 All datasets use JSON format with the following structure:
