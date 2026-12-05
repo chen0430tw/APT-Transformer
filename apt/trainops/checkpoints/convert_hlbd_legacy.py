@@ -77,14 +77,21 @@ CONVERTED_FLAGS = dict(
 # 教师: git 中旧版本的模型代码
 # ----------------------------------------------------------------------------
 
-def load_legacy_module(rev: str, rel_path: str = "apt_model/modeling/apt_model.py"):
-    """从 git 取出旧版模型源码, 作为独立模块导入 (旧文件只依赖 torch/标准库)。"""
+def extract_legacy_source(rev: str, legacy_file: str = None,
+                          rel_path: str = "apt_model/modeling/apt_model.py") -> str:
+    """返回旧版模型源码文件路径: 给了 legacy_file 直接用 (浅克隆仓库取不到旧 rev 时), 否则从 git 取出。"""
+    if legacy_file:
+        return os.path.abspath(legacy_file)
     src = subprocess.run(["git", "-C", REPO_ROOT, "show", f"{rev}:{rel_path}"],
                          capture_output=True, check=True).stdout
-    tmpdir = tempfile.mkdtemp(prefix="apt_legacy_")
-    path = os.path.join(tmpdir, "apt_legacy_model.py")
+    path = os.path.join(tempfile.mkdtemp(prefix="apt_legacy_"), "apt_legacy_model.py")
     with open(path, "wb") as f:
         f.write(src)
+    return path
+
+
+def load_legacy_module(path: str):
+    """把旧版模型源码作为独立模块导入 (旧文件只依赖 torch/标准库)。"""
     spec = importlib.util.spec_from_file_location("apt_legacy_model", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -309,16 +316,15 @@ def batch_loss(student, data, ids, device):
 
 
 @torch.no_grad()
-def evaluate(student, teacher, prompts, device, steps):
-    """留出 prompt 上: 学生贪心续写的每一步, 教师在同一前缀上的分布 → top-1 一致率 / KL; 以及两边贪心续写是否完全相同。"""
+def eval_raw(student, teacher, prompts, device, steps):
+    """逐 prompt 的原始统计: (prompt, 教师续写, 学生续写, top-1 一致步数, 步数, KL 之和)。
+    学生贪心续写的每一步, 比较教师在同一前缀上的分布。"""
     student.eval()
-    agree = kl = n = 0
-    same_seq = 0
-    prefix = 0.0
-    examples = []
+    rows = []
     for p in prompts:
         src = torch.tensor([p], device=device)
         outs = []
+        agree = kl = n = 0
         for who in ("teacher", "student"):
             dec = torch.full((1, 1), BOS, device=device, dtype=torch.long)
             for _ in range(steps):
@@ -338,14 +344,69 @@ def evaluate(student, teacher, prompts, device, steps):
                 if nxt.item() == EOS:
                     break
             outs.append(dec[0, 1:].tolist())
-        same_seq += int(outs[0] == outs[1])
+        rows.append((p, outs[0], outs[1], agree, n, kl))
+    return rows
+
+
+def summarize_eval(rows):
+    agree = sum(r[3] for r in rows); n = sum(r[4] for r in rows); kl = sum(r[5] for r in rows)
+    same_seq = prefix = 0.0
+    for _, a, b, *_ in rows:
+        same_seq += int(a == b)
         k = 0
-        while k < min(len(outs[0]), len(outs[1])) and outs[0][k] == outs[1][k]:
+        while k < min(len(a), len(b)) and a[k] == b[k]:
             k += 1
-        prefix += k / max(len(outs[0]), 1)   # 学生续写与教师逐字相同的前缀占教师续写长度的比例
-        examples.append((p, outs[0], outs[1]))
-    return dict(top1=agree / max(n, 1), kl=kl / max(n, 1), same_seq=same_seq / max(len(prompts), 1),
-                prefix=prefix / max(len(prompts), 1)), examples
+        prefix += k / max(len(a), 1)   # 学生续写与教师逐字相同的前缀占教师续写长度的比例
+    m = max(len(rows), 1)
+    return (dict(top1=agree / max(n, 1), kl=kl / max(n, 1), same_seq=same_seq / m, prefix=prefix / m),
+            [(p, a, b) for p, a, b, *_ in rows])
+
+
+# ----------------------------------------------------------------------------
+# 多进程: 旧版教师逐样本 Python 循环 + .item() 同步, 单进程卡在 CPU 单核 (GPU 利用率 <40%)。
+# 把 prompt 分片给 N 个进程, 各自加载教师, 结果写到临时目录再合并。
+# 工作进程默认在 CPU 上单线程运行: 教师很小 (d256, T<64), B200 上单线程 CPU 前向约 13 ms;
+# 多个进程共用一张 GPU 时 (无 MPS) 只能分时执行, 实测 64 进程下单次前向退化到约 500 ms。
+# ----------------------------------------------------------------------------
+
+def _worker_main(rank, job, out_dir):
+    torch.set_num_threads(1)
+    logging.disable(logging.WARNING)
+    device = torch.device(job["device"])
+    ckpt = torch.load(job["input"], map_location="cpu", weights_only=False)
+    teacher = build_teacher(load_legacy_module(job["legacy_path"]), ckpt, device)
+    shard = job["shards"][rank]
+    if job["kind"] == "rollout":
+        gen = torch.Generator(device=device).manual_seed(job["seed"] * 1000 + rank)
+        recs = []
+        for mode, prompts, gold in shard:
+            if prompts:
+                recs += teacher_rollouts(teacher, prompts, job["steps"], device,
+                                         ("gold", gold) if mode == "gold" else mode, job["batch_size"], gen)
+        result = compress_targets(recs)
+    else:
+        student = build_student(job["cfg"], device, dropout=0.0)
+        student.load_state_dict(torch.load(job["student_path"], map_location="cpu"))
+        result = eval_raw(student, teacher, shard, device, job["steps"])
+    torch.save(result, os.path.join(out_dir, f"{rank}.pt"))
+
+
+def run_workers(job, n):
+    out_dir = tempfile.mkdtemp(prefix="apt_legacy_work_")
+    torch.multiprocessing.spawn(_worker_main, args=(job, out_dir), nprocs=n, join=True)
+    return [torch.load(os.path.join(out_dir, f"{r}.pt"), weights_only=False) for r in range(n)]
+
+
+def evaluate(student, teacher, prompts, device, steps, par=None):
+    """par=None: 本进程串行; 否则 par 为 (公共 job 字段, 进程数), 分片并行。"""
+    if par is None:
+        return summarize_eval(eval_raw(student, teacher, prompts, device, steps))
+    base, n = par
+    n = min(n, len(prompts))
+    path = os.path.join(tempfile.mkdtemp(prefix="apt_legacy_student_"), "student.pt")
+    torch.save({k: v.detach().cpu() for k, v in student.state_dict().items()}, path)
+    job = dict(base, kind="eval", steps=steps, student_path=path, shards=[prompts[r::n] for r in range(n)])
+    return summarize_eval([row for part in run_workers(job, n) for row in part])
 
 
 def main():
@@ -353,6 +414,11 @@ def main():
     ap.add_argument("--input", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--legacy-rev", default="ae8c5e3", help="训练该 checkpoint 时的代码版本 (git rev)")
+    ap.add_argument("--legacy-file", default=None,
+                    help="直接指定旧版 apt_model.py 源码文件 (浅克隆仓库取不到 --legacy-rev 时用)")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="教师前向的并行进程数 (旧版教师是 CPU 单核瓶颈; 多核机器上设为 CPU 核数量级)")
+    ap.add_argument("--worker-device", default="cpu", help="并行工作进程上教师/学生的设备 (默认 cpu, 见 _worker_main 注释)")
     ap.add_argument("--hlbd-data", default=os.path.join(REPO_ROOT, "apt_model", "分层语言启蒙数据集.txt"))
     ap.add_argument("--steps-gen", type=int, default=24, help="教师续写步数")
     ap.add_argument("--n-random", type=int, default=400, help="词表随机字符串 prompt 数")
@@ -389,7 +455,12 @@ def main():
     logger.info(f"直接映射: 新模型 {len(new_sd)} 个张量全部赋值; 旧 checkpoint 中无对应的键 {len(unused)} 个: "
                 f"{sorted({k.split('.')[-2] for k in unused})}")
 
-    teacher = build_teacher(load_legacy_module(args.legacy_rev), ckpt, device)
+    legacy_path = extract_legacy_source(args.legacy_rev, args.legacy_file)
+    teacher = build_teacher(load_legacy_module(legacy_path), ckpt, device)
+    par = None
+    if args.workers > 1:
+        par = (dict(device=args.worker_device, input=os.path.abspath(args.input), legacy_path=legacy_path,
+                    cfg=cfg_dict, seed=args.seed, batch_size=args.batch_size), args.workers)
 
     # ---- 校准 / 评估 prompt ----
     pairs, chinese = load_hlbd_texts(args.hlbd_data)
@@ -404,7 +475,7 @@ def main():
     to_prompt = lambda t: [BOS] + encode_chars(t, char_to_id, max_chars) + [EOS]
 
     t0 = time.time()
-    before, _ = evaluate(student, teacher, [to_prompt(t) for t in eval_texts], device, args.steps_gen)
+    before, _ = evaluate(student, teacher, [to_prompt(t) for t in eval_texts], device, args.steps_gen, par)
     logger.info(f"直接映射后 (未校准) 与旧代码对比: top-1 一致 {before['top1']:.1%}  KL {before['kl']:.3f}  "
                 f"贪心续写完全相同 {before['same_seq']:.1%}  相同前缀 {before['prefix']:.1%}   ({time.time() - t0:.0f}s)")
     if args.map_only:
@@ -413,13 +484,20 @@ def main():
         # ---- 2. 教师目标 ----
         t0 = time.time()
         train_prompts = [to_prompt(t) for t in train_texts]
-        recs = teacher_rollouts(teacher, train_prompts, args.steps_gen, device, "greedy", args.batch_size, trng)
-        recs += teacher_rollouts(teacher, train_prompts, args.steps_gen, device, "sample", args.batch_size, trng)
         gold_pairs = [(s, z) for s, z in pairs if s not in eval_set]
         gp = [to_prompt(s) for s, _ in gold_pairs]
         gt = [encode_chars(z, char_to_id, max_chars) + [EOS] for _, z in gold_pairs]
-        recs += teacher_rollouts(teacher, gp, 0, device, ("gold", gt), args.batch_size, trng)
-        data = compress_targets(recs)
+        if par is None:
+            recs = teacher_rollouts(teacher, train_prompts, args.steps_gen, device, "greedy", args.batch_size, trng)
+            recs += teacher_rollouts(teacher, train_prompts, args.steps_gen, device, "sample", args.batch_size, trng)
+            recs += teacher_rollouts(teacher, gp, 0, device, ("gold", gt), args.batch_size, trng)
+            data = compress_targets(recs)
+        else:
+            base, n = par
+            shards = [[("greedy", train_prompts[r::n], None), ("sample", train_prompts[r::n], None),
+                       ("gold", gp[r::n], gt[r::n])] for r in range(n)]
+            job = dict(base, kind="rollout", steps=args.steps_gen, shards=shards)
+            data = [rec for part in run_workers(job, n) for rec in part]
         logger.info(f"教师目标: {len(data)} 条序列, {sum(len(d[1]) for d in data)} 个位置  ({time.time() - t0:.0f}s)")
 
         # ---- 3. 自映射校准 ----
@@ -439,10 +517,10 @@ def main():
                 tl += loss.item(); ta += top1.item(); nb += 1
             msg = f"校准 epoch {ep + 1}/{args.epochs}: KL {tl / nb:.4f}  训练集 top-1 一致 {ta / nb:.1%}"
             if (ep + 1) % 10 == 0 or ep + 1 == args.epochs:
-                m, _ = evaluate(student, teacher, [to_prompt(t) for t in eval_texts], device, args.steps_gen)
+                m, _ = evaluate(student, teacher, [to_prompt(t) for t in eval_texts], device, args.steps_gen, par)
                 msg += f"  | 留出: top-1 {m['top1']:.1%} KL {m['kl']:.3f} 续写相同 {m['same_seq']:.1%} 相同前缀 {m['prefix']:.1%}"
             logger.info(msg)
-        after, examples = evaluate(student, teacher, [to_prompt(t) for t in eval_texts], device, args.steps_gen)
+        after, examples = evaluate(student, teacher, [to_prompt(t) for t in eval_texts], device, args.steps_gen, par)
         id_to_char = ckpt["tokenizer_id_to_char"]
         dec = lambda ids: "".join(id_to_char.get(i, "?") for i in ids if i > EOS)
         logger.info("留出 prompt 示例 (旧代码 ▸ 转换后):")
@@ -455,7 +533,7 @@ def main():
     out["model_state_dict"] = sd
     out["config"] = cfg_dict
     out["conversion_info"] = {
-        "source": os.path.abspath(args.input), "legacy_rev": args.legacy_rev,
+        "source": os.path.abspath(args.input), "legacy_rev": args.legacy_rev, "legacy_file": args.legacy_file,
         "method": "direct-map" if args.map_only else "direct-map + self-mapping distillation",
         "eval_before": before, "eval_after": after,
     }

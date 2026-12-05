@@ -228,11 +228,16 @@ def chat_with_model(
 
     # Main chat loop
     while True:
-        # Get user input
-        user_input = input("\n你: ")
+        # Get user input (Ctrl+C / Ctrl+D 直接退出, 不抛 traceback)
+        try:
+            user_input = input("\n你: ")
+        except (EOFError, KeyboardInterrupt):
+            print(f"\n{system_prompts['farewell']}")
+            break
 
-        # Check for special commands
-        if user_input.lower() in ['/bye', '/退出', '/exit', '/quit']:
+        # 退出命令: 欢迎语写的是 exit / quit, 带不带斜杠、带不带引号都认
+        exit_word = user_input.strip().strip('\'"“”‘’').strip().lower().lstrip('/')
+        if exit_word in ('exit', 'quit', 'bye', '退出'):
             print(system_prompts["farewell"])
             break
 
