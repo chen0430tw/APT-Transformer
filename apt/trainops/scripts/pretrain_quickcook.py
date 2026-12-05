@@ -1152,6 +1152,47 @@ SMOLLM_TEXT_SUBSETS = ("cosmopedia-v2", "fineweb-edu-dedup")
 # 百度百科正文里的引用角标: [1] [12] [2-3]
 _BAIKE_CITE_RE = re.compile(r"\[\d+(?:-\d+)?\]")
 
+# ----------------------------------------------------------------------------
+# 保实体反序训练 (entity-preserving reverse training, Golovneva et al. 2024): 缓解反转诅咒。
+# 百科只按 "词条 → 属性" 一个方向写事实 (「北京……是中华人民共和国的首都」), 模型学不会反问
+# (「中国的首都是___」)。把句子按词切开后整体倒序 (词条名作为一个整体不倒), 让另一方向的实体顺序
+# 也出现在训练文本里:  北京是中华人民共和国的首都。 -> 反序: 首都的中华人民共和国是北京。
+# HLBD 常识反训练上实测: 留出事实的反方向问答 0% -> 21.7% (tools/generate_hlbd_commonsense_reverse.py)。
+# 倒序句加 "反序: " 前缀 (带前缀比不带效果更好, 也让正常生成不被倒序文本干扰)。
+# 百科流上的实测 (B200, 从 qc_extra_zh 30k 续训 20000 步, 百科权重 0.25, --baike-reverse-prob 0.5):
+#   常识反训练留出集的反方向问答: 无反序 0% / 只开百科反序 0% / 百科反序 + HLBD 反序 14.5% / 只有 HLBD 反序 21.7%。
+#   这个规模下百科反序没有可测增益: 20000 步只抽到 58.8 万词条中的一小部分, 被测事实多半没被倒序过,
+#   而 HLBD 上的增益来自 "同一条事实本身被倒序"。百科反序需要多轮遍历百科才可能起作用, 默认关闭。
+# ----------------------------------------------------------------------------
+REVERSE_TAG = "反序: "
+_SENT_SPLIT_RE = re.compile(r"(?<=[。！？；])")
+_ENTITY_PLACEHOLDER = ""   # 私用区字符: jieba 当作单字切出, 不会和正文冲突
+
+
+def reverse_preserve_entity(sentence: str, entity: str, cut) -> str:
+    """按词倒序一个句子, entity (词条名) 保持完整; 句末标点留在句末。cut = jieba.lcut"""
+    body, end = (sentence[:-1], sentence[-1]) if sentence and sentence[-1] in "。！？；" else (sentence, "")
+    if entity:
+        body = body.replace(entity, _ENTITY_PLACEHOLDER)
+    words = [w for w in cut(body) if w.strip()]
+    out = "".join(reversed(words)) + end
+    return out.replace(_ENTITY_PLACEHOLDER, entity) if entity else out
+
+
+def baike_reverse_lines(content: str, title: str, cut, max_sentences: int) -> List[str]:
+    """取正文前 max_sentences 个句子 (导语部分事实密度最高), 每句生成一行 "反序: ..."。"""
+    sents: List[str] = []
+    for line in content.split("\n"):
+        for sent in _SENT_SPLIT_RE.split(line.strip()):
+            sent = sent.strip()
+            if len(sent) >= 6 and sent != title:   # 太短的片段 (小标题等) / 只有词条名的行, 倒序没有信息量
+                sents.append(sent)
+            if len(sents) >= max_sentences:
+                break
+        if len(sents) >= max_sentences:
+            break
+    return [REVERSE_TAG + reverse_preserve_entity(x, title, cut) for x in sents]
+
 _CODE_LANG_EXTENSIONS: Dict[str, List[str]] = {
     "Assembly": [".asm"], "Batchfile": [".bat", ".cmd"], "C": [".c", ".h"], "C#": [".cs"],
     "C++": [".cpp", ".hpp", ".c++", ".h++", ".cc", ".hh", ".cxx", ".hxx"], "CMake": [".cmake"],
@@ -1350,6 +1391,9 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         smollm_subsets: Optional[List[str]] = None,
         # 中文知识补充: 百度百科 (mohamedah/baidu_baike) + 中文合成教科书 (opencsg/chinese-cosmopedia)
         use_zh_knowledge: bool = False,
+        # 百科保实体反序训练: 每篇百科以此概率在正文后追加导语句的 "反序: ..." 版本 (0 = 关闭)
+        baike_reverse_prob: float = 0.0,
+        baike_reverse_sentences: int = 8,
         wiki_langs: Optional[List[str]] = None,  # Wikipedia 语言 (wikipedia-monthly latest.<lang>), 默认 ["en"]
         # 顺序遍历模式: 指定的数据源按顺序完整过一遍 (不随机跳跃)
         # "sequential" = 顺序遍历, "interleaved" = 随机采样 (默认)
@@ -1394,6 +1438,17 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
 
         self.use_smollm = use_smollm
         self.use_zh_knowledge = use_zh_knowledge
+        self.baike_reverse_prob = float(baike_reverse_prob)
+        self.baike_reverse_sentences = int(baike_reverse_sentences)
+        self._jieba_cut = None
+        self._reverse_rng = None
+        if self.baike_reverse_prob > 0:
+            try:
+                import jieba
+            except ImportError as e:
+                raise ImportError("--baike-reverse-prob > 0 需要 jieba 分词 (requirements.txt 已列出): pip install jieba") from e
+            jieba.setLogLevel(logging.WARNING)
+            self._jieba_cut = jieba.lcut
         self.smollm_subsets = list(smollm_subsets) if smollm_subsets else list(SMOLLM_TEXT_SUBSETS)
         self.use_c4 = use_c4
         self.use_mc4_zh = use_mc4_zh
@@ -1610,6 +1665,15 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             title = (example.get("title") or "").strip()
             if title and not content.startswith(title):
                 content = f"{title}\n{content}"
+            if self.baike_reverse_prob > 0:
+                if self._reverse_rng is None:   # 每个 DataLoader worker / rank 各自的随机流
+                    import random as _random
+                    wi = torch.utils.data.get_worker_info()
+                    self._reverse_rng = _random.Random(self.seed * 1000 + self.rank * 64 + (wi.id if wi else 0))
+                if self._reverse_rng.random() < self.baike_reverse_prob:
+                    rev = baike_reverse_lines(content, title, self._jieba_cut, self.baike_reverse_sentences)
+                    if rev:
+                        content = content + "\n" + "\n".join(rev)
             return content
 
         if source == "code":
@@ -4027,6 +4091,11 @@ def parse_args():
                         help="百度百科采样权重 (默认 0.30, 需 --use-zh-knowledge)")
     parser.add_argument("--weight-zh-cosmopedia", type=float, default=0.25,
                         help="中文 Cosmopedia 采样权重 (默认 0.25, 需 --use-zh-knowledge)")
+    parser.add_argument("--baike-reverse-prob", type=float, default=0.0,
+                        help="百科保实体反序训练: 每篇百科以此概率在正文后追加导语句的倒序版本 "
+                             "(\"反序: 首都的中华人民共和国是北京。\", 词条名不倒), 缓解反转诅咒; 0 = 关闭; 需 jieba")
+    parser.add_argument("--baike-reverse-sentences", type=int, default=8,
+                        help="百科反序: 每篇最多倒序正文前几句 (导语事实密度最高, 默认 8)")
     parser.add_argument("--weight-smollm", type=float, default=0.50,
                         help="SmolLM-Corpus 总采样权重 (默认 0.50, 需 --use-smollm)")
 
@@ -4748,6 +4817,8 @@ def main():
             use_smollm=args.use_smollm,
             smollm_subsets=args.smollm_subsets,
             use_zh_knowledge=args.use_zh_knowledge,
+            baike_reverse_prob=args.baike_reverse_prob,
+            baike_reverse_sentences=args.baike_reverse_sentences,
             wiki_mode=args.wiki_mode,
             wiki_langs=args.wiki_langs,
             arxiv_mode=args.arxiv_mode,
