@@ -1155,7 +1155,7 @@ _BAIKE_CITE_RE = re.compile(r"\[\d+(?:-\d+)?\]")
 # ----------------------------------------------------------------------------
 # 保实体反序训练 (entity-preserving reverse training, Golovneva et al. 2024): 缓解反转诅咒。
 # 百科只按 "词条 → 属性" 一个方向写事实 (「北京……是中华人民共和国的首都」), 模型学不会反问
-# (「中国的首都是___」)。把句子按词切开后整体倒序 (词条名作为一个整体不倒), 让另一方向的实体顺序
+# (「中国的首都是___」)。把句子按模型自己的 BPE 词元切开后整体倒序 (词条名作为一个整体不倒), 让另一方向的实体顺序
 # 也出现在训练文本里:  北京是中华人民共和国的首都。 -> 反序: 首都的中华人民共和国是北京。
 # HLBD 常识反训练上实测: 留出事实的反方向问答 0% -> 21.7% (tools/generate_hlbd_commonsense_reverse.py)。
 # 倒序句加 "反序: " 前缀 (带前缀比不带效果更好, 也让正常生成不被倒序文本干扰)。
@@ -1166,20 +1166,49 @@ _BAIKE_CITE_RE = re.compile(r"\[\d+(?:-\d+)?\]")
 # ----------------------------------------------------------------------------
 REVERSE_TAG = "反序: "
 _SENT_SPLIT_RE = re.compile(r"(?<=[。！？；])")
-_ENTITY_PLACEHOLDER = ""   # 私用区字符: jieba 当作单字切出, 不会和正文冲突
+_ENTITY_PLACEHOLDER = ""   # 私用区字符: 正文里不会出现, 切分时作为一个整体
+_ASCII_ALNUM_RE = re.compile(r"[0-9A-Za-z.]")
 
 
-def reverse_preserve_entity(sentence: str, entity: str, cut) -> str:
-    """按词倒序一个句子, entity (词条名) 保持完整; 句末标点留在句末。cut = jieba.lcut"""
+def bpe_units(text: str, hf_tokenizer) -> List[str]:
+    """用模型自己的 BPE 分词器 (HuggingFace tokenizers) 把 text 切成词元单元。
+    字节级 BPE 的一个词元可能只是某个汉字的一部分字节; 按 encode 给出的字符偏移, 只在词元结束的
+    字符边界上切开, 同一个字的多个字节词元自然并在一起, 不会切出半个字。不依赖任何外部分词库。"""
+    cuts = sorted({e for _, e in hf_tokenizer.encode(text, add_special_tokens=False).offsets if 0 < e < len(text)})
+    bounds = [0] + cuts + [len(text)]
+    units: List[str] = []
+    for a, b in zip(bounds, bounds[1:]):
+        if b <= a:
+            continue
+        piece = text[a:b]
+        # 数字 / 拉丁字母被 BPE 切成几段时并回一个整体 ("1890" 不应倒成 "0981", "Einstein" 不应被拆开)
+        if units and _ASCII_ALNUM_RE.match(piece) and _ASCII_ALNUM_RE.match(units[-1][-1]):
+            units[-1] += piece
+        else:
+            units.append(piece)
+    return units
+
+
+def _bpe_units_with(hf_tokenizer, text: str) -> List[str]:
+    return bpe_units(text, hf_tokenizer)
+
+
+def reverse_preserve_entity(sentence: str, entity: str, split) -> str:
+    """按词元倒序一个句子, entity (词条名) 保持完整; 句末标点留在句末。split(text) -> 单元列表"""
     body, end = (sentence[:-1], sentence[-1]) if sentence and sentence[-1] in "。！？；" else (sentence, "")
     if entity:
         body = body.replace(entity, _ENTITY_PLACEHOLDER)
-    words = [w for w in cut(body) if w.strip()]
-    out = "".join(reversed(words)) + end
+    units = []
+    for part in re.split(f"({_ENTITY_PLACEHOLDER})", body):    # 占位符单独成一个单元, 其余交给 BPE 切
+        if part == _ENTITY_PLACEHOLDER:
+            units.append(part)
+        elif part:
+            units.extend(u.strip() for u in split(part) if u.strip())
+    out = "".join(reversed(units)) + end
     return out.replace(_ENTITY_PLACEHOLDER, entity) if entity else out
 
 
-def baike_reverse_lines(content: str, title: str, cut, max_sentences: int) -> List[str]:
+def baike_reverse_lines(content: str, title: str, split, max_sentences: int) -> List[str]:
     """取正文前 max_sentences 个句子 (导语部分事实密度最高), 每句生成一行 "反序: ..."。"""
     sents: List[str] = []
     for line in content.split("\n"):
@@ -1191,7 +1220,7 @@ def baike_reverse_lines(content: str, title: str, cut, max_sentences: int) -> Li
                 break
         if len(sents) >= max_sentences:
             break
-    return [REVERSE_TAG + reverse_preserve_entity(x, title, cut) for x in sents]
+    return [REVERSE_TAG + reverse_preserve_entity(x, title, split) for x in sents]
 
 _CODE_LANG_EXTENSIONS: Dict[str, List[str]] = {
     "Assembly": [".asm"], "Batchfile": [".bat", ".cmd"], "C": [".c", ".h"], "C#": [".cs"],
@@ -1440,15 +1469,15 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         self.use_zh_knowledge = use_zh_knowledge
         self.baike_reverse_prob = float(baike_reverse_prob)
         self.baike_reverse_sentences = int(baike_reverse_sentences)
-        self._jieba_cut = None
+        self._reverse_split = None
         self._reverse_rng = None
         if self.baike_reverse_prob > 0:
-            try:
-                import jieba
-            except ImportError as e:
-                raise ImportError("--baike-reverse-prob > 0 需要 jieba 分词 (requirements.txt 已列出): pip install jieba") from e
-            jieba.setLogLevel(logging.WARNING)
-            self._jieba_cut = jieba.lcut
+            # 倒序单元直接用模型自己的 BPE 词元 (与训练时看到的单元一致, 不引入外部分词库)
+            hf = getattr(tokenizer, "_tokenizer", None)
+            if hf is None or not hasattr(hf, "encode"):
+                raise ValueError("--baike-reverse-prob > 0 需要 HuggingFace tokenizers 后端的 BPE 分词器 (AdaptiveBPETokenizer)")
+            import functools
+            self._reverse_split = functools.partial(_bpe_units_with, hf)   # 可 pickle, DataLoader spawn worker 也能用
         self.smollm_subsets = list(smollm_subsets) if smollm_subsets else list(SMOLLM_TEXT_SUBSETS)
         self.use_c4 = use_c4
         self.use_mc4_zh = use_mc4_zh
@@ -1671,7 +1700,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                     wi = torch.utils.data.get_worker_info()
                     self._reverse_rng = _random.Random(self.seed * 1000 + self.rank * 64 + (wi.id if wi else 0))
                 if self._reverse_rng.random() < self.baike_reverse_prob:
-                    rev = baike_reverse_lines(content, title, self._jieba_cut, self.baike_reverse_sentences)
+                    rev = baike_reverse_lines(content, title, self._reverse_split, self.baike_reverse_sentences)
                     if rev:
                         content = content + "\n" + "\n".join(rev)
             return content
@@ -4093,7 +4122,7 @@ def parse_args():
                         help="中文 Cosmopedia 采样权重 (默认 0.25, 需 --use-zh-knowledge)")
     parser.add_argument("--baike-reverse-prob", type=float, default=0.0,
                         help="百科保实体反序训练: 每篇百科以此概率在正文后追加导语句的倒序版本 "
-                             "(\"反序: 首都的中华人民共和国是北京。\", 词条名不倒), 缓解反转诅咒; 0 = 关闭; 需 jieba")
+                             "(\"反序: 首都的中华人民共和国是北京。\", 词条名不倒, 按模型 BPE 词元倒序), 缓解反转诅咒; 0 = 关闭")
     parser.add_argument("--baike-reverse-sentences", type=int, default=8,
                         help="百科反序: 每篇最多倒序正文前几句 (导语事实密度最高, 默认 8)")
     parser.add_argument("--weight-smollm", type=float, default=0.50,
