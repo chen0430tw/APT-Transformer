@@ -71,6 +71,7 @@ APT 速食预训练脚本 (QuickCook Pretraining)
 """
 
 import os
+import re
 import sys
 import math
 import json
@@ -271,6 +272,10 @@ MODEL_REGISTRY: Dict[str, Tuple[str, str]] = {
     "standard-transformer": (
         "apt.model.architectures.standard_transformer", "StandardTransformer"
     ),
+    # APT 对照组: Harvard "The Annotated Transformer" (Vaswani 2017) 的 decoder-only 版
+    "annotated-transformer": (
+        "apt.model.architectures.annotated_transformer", "AnnotatedTransformerLM"
+    ),
 }
 
 
@@ -388,6 +393,15 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
         )
         model = Transformer(cfg)
     elif arch == "standard-transformer":
+        model = model_cls(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            num_heads=num_heads,
+            num_layers=num_layers,
+            max_seq_len=max_seq_len,
+        )
+    elif arch == "annotated-transformer":
+        # 原文超参: d_ff = 4 * d_model (2048 @ 512), dropout 0.1, 嵌入与输出投影共享
         model = model_cls(
             vocab_size=vocab_size,
             d_model=d_model,
@@ -1132,6 +1146,12 @@ class SliceTraceProfiler:
 
 
 # codeparrot/github-code 的语言 → 扩展名 (与其原 github-code.py 脚本的 30 种语言一致)
+# HuggingFaceTB/smollm-corpus 中带正文 "text" 字段的子集 (python-edu 只有 blob_id, 不在此列)
+SMOLLM_TEXT_SUBSETS = ("cosmopedia-v2", "fineweb-edu-dedup")
+
+# 百度百科正文里的引用角标: [1] [12] [2-3]
+_BAIKE_CITE_RE = re.compile(r"\[\d+(?:-\d+)?\]")
+
 _CODE_LANG_EXTENSIONS: Dict[str, List[str]] = {
     "Assembly": [".asm"], "Batchfile": [".bat", ".cmd"], "C": [".c", ".h"], "C#": [".cs"],
     "C++": [".cpp", ".hpp", ".c++", ".h++", ".cc", ".hh", ".cxx", ".hxx"], "CMake": [".cmake"],
@@ -1325,6 +1345,11 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         use_finemath: bool = False,
         finemath_config: str = "finemath-4plus",
         use_code: bool = False,
+        # SmolLM-Corpus (HuggingFaceTB/smollm-corpus): 额外训练 (extra training) 的知识补充源
+        use_smollm: bool = False,
+        smollm_subsets: Optional[List[str]] = None,
+        # 中文知识补充: 百度百科 (mohamedah/baidu_baike) + 中文合成教科书 (opencsg/chinese-cosmopedia)
+        use_zh_knowledge: bool = False,
         wiki_langs: Optional[List[str]] = None,  # Wikipedia 语言 (wikipedia-monthly latest.<lang>), 默认 ["en"]
         # 顺序遍历模式: 指定的数据源按顺序完整过一遍 (不随机跳跃)
         # "sequential" = 顺序遍历, "interleaved" = 随机采样 (默认)
@@ -1362,8 +1387,14 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             "arxiv": 0.00,
             "finemath": 0.00,
             "code": 0.00,
+            "smollm": 0.00,
+            "baike": 0.00,
+            "zh_cosmopedia": 0.00,
         }
 
+        self.use_smollm = use_smollm
+        self.use_zh_knowledge = use_zh_knowledge
+        self.smollm_subsets = list(smollm_subsets) if smollm_subsets else list(SMOLLM_TEXT_SUBSETS)
         self.use_c4 = use_c4
         self.use_mc4_zh = use_mc4_zh
         self.use_fineweb = use_fineweb
@@ -1536,6 +1567,19 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         # 按 rank 做分片, 避免各进程读到相同数据
         # 按 (rank × DataLoader worker) 分片, 避免各进程 / 各 worker 读到相同数据
         shard_idx, n_shards = _data_shard(self.rank, self.world_size)
+
+        # 文件分片太少 (如百度百科只有 1 个 parquet) 时, datasets 在 DataLoader worker 里会按文件再分一次,
+        # 多出来的 worker 被直接停掉 ("Too many dataloader workers"), 该数据源实际只剩 1 个 worker 在读、
+        # 采样比例远低于设定。这种情况下改为: 非流式下载到本地 Arrow 缓存, 再切成足够多的分片。
+        _wi = torch.utils.data.get_worker_info()
+        need = n_shards * (_wi.num_workers if _wi is not None else 1)  # 按节点分一次, worker 内再分一次
+        if n_shards > 1 and getattr(ds, "num_shards", need) < need:
+            local_kwargs = {k: v for k, v in kwargs.items() if k != "streaming"}
+            logger.warning(f"{dataset_name} 只有 {ds.num_shards} 个文件分片 (需要 ≥{need}), "
+                           f"改为下载到本地缓存后切成 {max(64, need)} 片读取")
+            local = (load_dataset(dataset_name, subset, **local_kwargs) if subset
+                     else load_dataset(dataset_name, **local_kwargs))
+            ds = local.to_iterable_dataset(num_shards=max(64, need))
         if n_shards > 1:
             from datasets.distributed import split_dataset_by_node
             ds = split_dataset_by_node(ds, rank=shard_idx, world_size=n_shards)
@@ -1556,6 +1600,18 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         """从不同数据源的样本中提取文本"""
         # --- Code 数据集: codeparrot/github-code ---
         # 旧脚本输出 "code"+"language"; 直读 parquet 时是 "content", 语言由扩展名推断
+        # --- 百度百科: 词条正文在 "content"; 正文不以词条名开头时补上标题, 让实体名和事实出现在同一段;
+        #     去掉 "[1]" / "[2-3]" 这类引用角标 (对语言模型是噪声) ---
+        if source == "baike":
+            content = (example.get("content") or "").strip()
+            if not content:
+                return None
+            content = _BAIKE_CITE_RE.sub("", content)
+            title = (example.get("title") or "").strip()
+            if title and not content.startswith(title):
+                content = f"{title}\n{content}"
+            return content
+
         if source == "code":
             code = example.get("code") or example.get("content") or ""
             if code:
@@ -1810,6 +1866,41 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                 self.weights["code"], self.code_mode,
                 f"GitHub Code ({', '.join(self.code_languages[:3])}..., 直读 parquet)",
             )
+
+        # --- 中文知识补充 (额外训练): 始终 interleaved ---
+        #   baike:          mohamedah/baidu_baike, 58.8 万条百度百科词条 (真实百科事实)
+        #   zh_cosmopedia:  opencsg/chinese-cosmopedia, 1500 万篇合成教科书/故事, 约 70% 以百度百科为种子
+        if self.use_zh_knowledge:
+            for _src, _repo, _label in (
+                ("baike", "mohamedah/baidu_baike", "百度百科 (mohamedah/baidu_baike)"),
+                ("zh_cosmopedia", "opencsg/chinese-cosmopedia", "中文 Cosmopedia (opencsg/chinese-cosmopedia)"),
+            ):
+                if self.weights.get(_src, 0) > 0:
+                    self._init_source(
+                        _src,
+                        lambda r=_repo: self._create_hf_stream(r),
+                        self.weights[_src],
+                        interleaved_sources, interleaved_names, interleaved_weights,
+                        _label,
+                    )
+
+        # --- SmolLM-Corpus (HuggingFaceTB/smollm-corpus): 额外训练 (extra training) ---
+        #   cosmopedia-v2:     3900 万篇合成教科书/博客/故事 (Mixtral 生成, 覆盖 3.4 万主题)
+        #   fineweb-edu-dedup: 220B tokens 去重后的教育类网页
+        # (python-edu 子集只有 blob_id, 正文需另从 S3 下载, 故不支持)
+        # smollm 权重在各子集间平分, 数据源名为 smollm_<子集>; 始终 interleaved
+        if self.use_smollm and self.weights.get("smollm", 0) > 0:
+            w = self.weights["smollm"] / len(self.smollm_subsets)
+            for sub in self.smollm_subsets:
+                if sub not in SMOLLM_TEXT_SUBSETS:
+                    raise ValueError(f"smollm-corpus 子集 {sub!r} 不含正文文本, 可用: {SMOLLM_TEXT_SUBSETS}")
+                self._init_source(
+                    f"smollm_{sub}",
+                    lambda s=sub: self._create_hf_stream("HuggingFaceTB/smollm-corpus", s),
+                    w,
+                    interleaved_sources, interleaved_names, interleaved_weights,
+                    f"SmolLM-Corpus ({sub})",
+                )
 
         # --- HLBD (本地, 循环采样): 始终 interleaved ---
         hlbd_texts = self._load_hlbd()
@@ -3641,7 +3732,7 @@ class QuickCookTrainer:
     # arch -> forward 签名分组（按 MODEL_REGISTRY key，不依赖类名）
     # torch.compile 会改变 type().__name__，所以必须用 model_config["arch"] 分流
     _ARCH_TEXT_IDS  = {"gpt4o", "gpto3"}
-    _ARCH_INPUT_IDS = {"gpt5", "claude4", "kimi25", "standard-transformer"}
+    _ARCH_INPUT_IDS = {"gpt5", "claude4", "kimi25", "standard-transformer", "annotated-transformer"}
     _ARCH_POSITIONAL = {"oscillator", "transformer"}
     # 其余（apt, apt-lite）走 src_tokens/tgt_tokens
 
@@ -3654,7 +3745,8 @@ class QuickCookTrainer:
 
           arch gpt4o / gpto3           → base_model(text_ids=input_ids)
           arch gpt5 / claude4 /
-               standard-transformer   → base_model(input_ids=input_ids)
+               standard-transformer /
+               annotated-transformer  → base_model(input_ids=input_ids)
           arch oscillator              → base_model(input_ids)          positional
           arch transformer             → base_model(input_ids, causal=True)
           arch apt / apt-lite          → base_model(src_tokens=, tgt_tokens=)
@@ -3921,6 +4013,23 @@ def parse_args():
     parser.add_argument("--weight-cosmopedia", type=float, default=0.10,
                         help="Cosmopedia 采样权重 (默认 0.10, 需 --use-cosmopedia)")
 
+    # --- 额外训练 (extra training): SmolLM-Corpus 知识补充 ---
+    parser.add_argument("--use-smollm", action="store_true",
+                        help="启用 SmolLM-Corpus (HuggingFaceTB/smollm-corpus, ODC-BY): "
+                             "额外训练 (extra training) 用的高质量知识文本")
+    parser.add_argument("--smollm-subsets", type=str, nargs="+", default=list(SMOLLM_TEXT_SUBSETS),
+                        choices=list(SMOLLM_TEXT_SUBSETS),
+                        help="SmolLM-Corpus 子集 (默认 cosmopedia-v2 fineweb-edu-dedup, 权重平分)")
+    parser.add_argument("--use-zh-knowledge", action="store_true",
+                        help="启用中文知识补充: 百度百科 (mohamedah/baidu_baike, 58.8 万词条) + "
+                             "中文 Cosmopedia (opencsg/chinese-cosmopedia, 合成教科书, 约 70%% 以百科为种子)")
+    parser.add_argument("--weight-baike", type=float, default=0.30,
+                        help="百度百科采样权重 (默认 0.30, 需 --use-zh-knowledge)")
+    parser.add_argument("--weight-zh-cosmopedia", type=float, default=0.25,
+                        help="中文 Cosmopedia 采样权重 (默认 0.25, 需 --use-zh-knowledge)")
+    parser.add_argument("--weight-smollm", type=float, default=0.50,
+                        help="SmolLM-Corpus 总采样权重 (默认 0.50, 需 --use-smollm)")
+
     parser.add_argument("--use-prolong", action="store_true",
                         help="启用 ProLong-TextFull MDS 数据 (orionweller/ProLong-TextFull, "
                              "需提前下载到本地 + pip install mosaicml-streaming)")
@@ -3950,7 +4059,8 @@ def parse_args():
     parser.add_argument("--model-arch", type=str, default="apt",
                         choices=list(MODEL_REGISTRY.keys()),
                         help="模型架构 (默认 apt). "
-                             "可选: apt, apt-lite, gpt4o, gpt5, claude4, gpto3")
+                             "可选: apt, apt-lite, gpt4o, gpt5, claude4, gpto3, standard-transformer, "
+                             "annotated-transformer (APT 对照组)")
     parser.add_argument("--d-model", type=int, default=768, help="模型维度")
     parser.add_argument("--num-heads", type=int, default=12, help="注意力头数")
     parser.add_argument("--num-layers", type=int, default=12, help="层数")
@@ -4594,6 +4704,9 @@ def main():
         "arxiv": args.weight_arxiv,
         "finemath": args.weight_finemath if args.use_finemath else 0.0,
         "code": args.weight_code,
+        "smollm": args.weight_smollm if args.use_smollm else 0.0,
+        "baike": args.weight_baike if args.use_zh_knowledge else 0.0,
+        "zh_cosmopedia": args.weight_zh_cosmopedia if args.use_zh_knowledge else 0.0,
     }
 
     if args.sft_data:
@@ -4632,6 +4745,9 @@ def main():
             finemath_config=args.finemath_config,
             use_code=args.use_code,
             code_languages=args.code_languages,
+            use_smollm=args.use_smollm,
+            smollm_subsets=args.smollm_subsets,
+            use_zh_knowledge=args.use_zh_knowledge,
             wiki_mode=args.wiki_mode,
             wiki_langs=args.wiki_langs,
             arxiv_mode=args.arxiv_mode,

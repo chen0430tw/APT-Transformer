@@ -501,9 +501,26 @@ def _load_single_file_checkpoint_from_dict(checkpoint, path, device):
         vocab_size=checkpoint['tokenizer_vocab_size']
     )
 
+    checkpoint_state_dict = checkpoint['model_state_dict']
+
+    # 2025-12 旧版 HLBD checkpoint 的注意力/FFN 键布局 (q_proj/k_proj/v_proj/sr_conv*/linear1/linear2) 与当前架构不同,
+    # 兼容模式只能加载约 1/3 的权重, 其余随机初始化, 模型输出为空或乱码。必须先转换。
+    if (any(k.endswith('self_attn.q_proj.weight') for k in checkpoint_state_dict)
+            and not any(k.endswith('qkv_proj.weight') for k in checkpoint_state_dict)):
+        raise ValueError(
+            f"{path} 是旧版 (2025-12) HLBD checkpoint, 权重布局与当前 APT 架构不兼容。请先转换:\n"
+            f"  python -m apt.trainops.checkpoints.convert_hlbd_legacy --input \"{path}\" --output <新文件.pt>\n"
+            f"然后用转换后的文件运行 chat。"
+        )
+
     # 重建配置
     config_dict = checkpoint['config']
+    # 转换后的 checkpoint 会额外保存结构开关 (use_rmsnorm/use_swiglu/scale_embedding/bos_token_id 等), 原样透传
+    _base_keys = {'vocab_size', 'd_model', 'max_seq_len', 'num_encoder_layers', 'num_decoder_layers',
+                  'num_heads', 'd_ff', 'dropout', 'use_autopoietic', 'use_dbc_dac', 'decoder_only'}
+    extra_config = {k: v for k, v in config_dict.items() if k not in _base_keys}
     config = APTModelConfiguration(
+        **extra_config,
         vocab_size=config_dict['vocab_size'],
         d_model=config_dict['d_model'],
         max_seq_len=config_dict['max_seq_len'],
@@ -514,12 +531,14 @@ def _load_single_file_checkpoint_from_dict(checkpoint, path, device):
         dropout=config_dict['dropout'],
         use_autopoietic=config_dict.get('use_autopoietic', True),
         use_dbc_dac=config_dict.get('use_dbc_dac', False),
+        # HLBD 单文件 checkpoint (tests/l0_kernel/test_hlbd_quick_learning.py) 是 encoder-decoder 训练的,
+        # 保存时还没有 decoder_only 字段; 若按现在的默认值 True 加载, generate 会走 GPT 路径、跳过 encoder,
+        # 输入被忽略, 输出全是特殊符号 (解码后为空)。缺省时按 seq2seq 加载。
+        decoder_only=config_dict.get('decoder_only', False),
     )
 
     # 创建模型并加载权重（使用兼容模式）
     model = APTModel(config)
-
-    checkpoint_state_dict = checkpoint['model_state_dict']
 
     # 尝试严格加载，如果失败则使用兼容模式
     try:

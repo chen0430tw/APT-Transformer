@@ -1503,7 +1503,9 @@ class APTModel(nn.Module):
         # 位置编码
         # embedding 乘 √d_model（Vaswani et al.）：embedding 以 std=0.02 初始化，每 token 范数≈0.45，而正弦位置编码范数≈√(d/2)=16；
         # 不缩放时 token 信号被位置编码淹没约 35 倍，模型分不清当前 token，LM 训练停在 bigram 水平以下。
-        self.embed_scale = math.sqrt(config.d_model)
+        # scale_embedding=False 仅供旧版 checkpoint 转换后使用 (2025-12 的 HLBD 模型训练时 embedding 未缩放,
+        # 且输出层与 embedding 共享权重, 无法靠改权重补偿这个 √d 因子)。
+        self.embed_scale = math.sqrt(config.d_model) if getattr(config, "scale_embedding", True) else 1.0
 
         self.positional_encoding = PositionalEncoding(
             config.d_model,
