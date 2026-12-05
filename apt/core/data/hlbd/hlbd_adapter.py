@@ -94,8 +94,22 @@ class HLBDDataProcessor:
                 samples = data["samples"]
                 logger.info(f"成功从{data_path}加载了{len(samples)}个HLBD样本")
                 return samples
+            # HLBD Hardcore 格式: {"metadata":..., "data": {模块名: [{"input":..., "output":...}, ...]}}
+            # 转成 {"qa": {...}} 样本, 由 process_data 生成 "问题: X -> 答案: Y" 训练文本
+            if isinstance(data, dict) and isinstance(data.get("data"), dict):
+                samples = []
+                for module, items in data["data"].items():
+                    for item in items or []:
+                        if isinstance(item, dict) and item.get("input") and item.get("output") is not None:
+                            samples.append({"qa": {"module": module,
+                                                   "input": str(item["input"]),
+                                                   "output": str(item["output"])}})
+                if samples:
+                    logger.info(f"成功从{data_path}加载了{len(samples)}个HLBD Hardcore问答样本 "
+                                f"(模块: {', '.join(data['data'].keys())})")
+                    return samples
 
-            logger.error(f"在{data_path}中未找到有效的HLBD样本（顶层既不是列表也没有samples键）")
+            logger.error(f"在{data_path}中未找到有效的HLBD样本（顶层既不是列表, 也没有samples键或data模块）")
             return []
         except json.JSONDecodeError as e:
             logger.error(f"HLBD文件JSON解析失败: {data_path}: {e}")
@@ -134,6 +148,12 @@ class HLBDDataProcessor:
         level_texts = {level: [] for level in self.level_names.keys()}
         
         for sample in self.raw_samples:
+            # HLBD Hardcore 问答样本 (算术/几何/物理/生肖/反向学英文): 单条问答映射
+            if "qa" in sample:
+                qa = sample["qa"]
+                processed_texts.append(f"问题: {qa['input']} -> 答案: {qa['output']}")
+                continue
+
             # 创建完整的分层文本
             layered_text = []
             concept = sample.get("concept", "")
@@ -277,6 +297,10 @@ class HLBDDataProcessor:
         multilingual_texts = []
         
         for sample in self.raw_samples:
+            # Hardcore 问答样本: 问题和答案都进分词器语料
+            if "qa" in sample:
+                multilingual_texts.extend([sample["qa"]["input"], sample["qa"]["output"]])
+                continue
             # 添加标准语言层的文本
             for level_key, level_name in self.level_names.items():
                 if level_key in sample:

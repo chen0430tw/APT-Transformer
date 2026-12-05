@@ -1131,6 +1131,72 @@ class SliceTraceProfiler:
         return out_path
 
 
+# codeparrot/github-code 的语言 → 扩展名 (与其原 github-code.py 脚本的 30 种语言一致)
+_CODE_LANG_EXTENSIONS: Dict[str, List[str]] = {
+    "Assembly": [".asm"], "Batchfile": [".bat", ".cmd"], "C": [".c", ".h"], "C#": [".cs"],
+    "C++": [".cpp", ".hpp", ".c++", ".h++", ".cc", ".hh", ".cxx", ".hxx"], "CMake": [".cmake"],
+    "CSS": [".css"], "Dockerfile": [".dockerfile", "dockerfile"], "FORTRAN": [".f90", ".f", ".f03", ".f08", ".f77", ".f95", ".for", ".fpp"],
+    "GO": [".go"], "Haskell": [".hs"], "HTML": [".html"], "Java": [".java"], "JavaScript": [".js"],
+    "Julia": [".jl"], "Lua": [".lua"], "Makefile": [".mk", ".mak"], "Markdown": [".md"],
+    "PHP": [".php", ".php3", ".php4", ".php5", ".phps", ".phpt"], "Perl": [".pl", ".pm", ".pod", ".perl"],
+    "PowerShell": [".ps1", ".psd1", ".psm1"], "Python": [".py"], "Ruby": [".rb"], "Rust": [".rs"],
+    "SQL": [".sql"], "Scala": [".scala"], "Shell": [".sh", ".bash", ".command", ".zsh"],
+    "TypeScript": [".ts", ".tsx"], "TeX": [".tex"], "Visual Basic": [".vb"],
+}
+_CODE_EXT_TO_LANG: Dict[str, str] = {e: lang for lang, exts in _CODE_LANG_EXTENSIONS.items() for e in exts}
+
+
+def _code_extensions(languages: List[str]) -> set:
+    """语言名 (大小写不敏感, Go/GO 均可) → 扩展名集合; 未知语言直接报错, 避免过滤掉全部样本后空转"""
+    by_lower = {k.lower(): v for k, v in _CODE_LANG_EXTENSIONS.items()}
+    exts = set()
+    for lang in languages:
+        if lang.lower() not in by_lower:
+            raise ValueError(f"github-code 不支持的语言: {lang} (可选: {', '.join(_CODE_LANG_EXTENSIONS)})")
+        exts.update(by_lower[lang.lower()])
+    return exts
+
+
+def load_hlbd_texts(spec: str, seed: Optional[int] = None,
+                    dedup_repeats: bool = False) -> List[str]:
+    """
+    加载一个或多个 HLBD 文件为训练文本。
+
+    spec: 逗号分隔的文件列表, 每项可带 "*N" 后缀表示重复 N 次 (上采样), 例如
+          "data/HLBD_Full_V2.json,data/HLBD_Hardcore_Full_V2.json*4"
+          支持 HLBD Full (samples 分层格式) 与 HLBD Hardcore (data 模块问答格式)。
+    seed: 多文件 / 有重复时按此种子打乱, 让打包块内混合各来源; None 表示不打乱。
+    dedup_repeats: 忽略 "*N" (分词器语料只需要每条一次)。
+
+    任一文件不存在或解析出 0 条文本都会抛异常, 不静默跳过。
+    """
+    from apt.core.data.hlbd.hlbd_adapter import HLBDDataProcessor
+
+    texts: List[str] = []
+    parts = [p.strip() for p in spec.split(",") if p.strip()]
+    for part in parts:
+        path, repeat = part, 1
+        if "*" in part:
+            path, rep = part.rsplit("*", 1)
+            repeat = int(rep)
+            if repeat < 1:
+                raise ValueError(f"HLBD 重复次数必须 ≥1: {part}")
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"HLBD 数据文件不存在: {path}")
+        processor = HLBDDataProcessor(data_path=path)
+        file_texts = processor.process_data(include_multilingual=True, include_separate_levels=True)
+        if not file_texts:
+            raise ValueError(f"HLBD 文件解析出 0 条训练文本 (格式不受支持?): {path}")
+        n = 1 if dedup_repeats else repeat
+        texts.extend(file_texts * n)
+        logger.info(f"HLBD 来源: {path}  {len(file_texts)} 条 × {n}")
+
+    if seed is not None and (len(parts) > 1 or any("*" in p for p in parts)):
+        import random as _random
+        _random.Random(seed).shuffle(texts)
+    return texts
+
+
 # ============================================================================
 # 第一部分: 混合流式数据集 (C4 + mC4 + FineWeb + HLBD)
 # ============================================================================
@@ -1181,6 +1247,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         use_finemath: bool = False,
         finemath_config: str = "finemath-4plus",
         use_code: bool = False,
+        wiki_langs: Optional[List[str]] = None,  # Wikipedia 语言 (wikipedia-monthly latest.<lang>), 默认 ["en"]
         # 顺序遍历模式: 指定的数据源按顺序完整过一遍 (不随机跳跃)
         # "sequential" = 顺序遍历, "interleaved" = 随机采样 (默认)
         wiki_mode: str = "sequential",
@@ -1234,6 +1301,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         self.finemath_config = finemath_config
         self.use_code = use_code
         self.wiki_mode = wiki_mode
+        self.wiki_langs = list(wiki_langs) if wiki_langs else ["en"]
         self.arxiv_mode = arxiv_mode
         self.code_mode = code_mode
         self.code_languages = code_languages or ["Python", "JavaScript", "TypeScript",
@@ -1252,8 +1320,8 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         if self._hlbd_texts is not None:
             return self._hlbd_texts
 
-        if not self.hlbd_path or not os.path.exists(self.hlbd_path):
-            logger.warning(f"HLBD 数据路径不存在: {self.hlbd_path}, 跳过 HLBD")
+        if not self.hlbd_path:
+            logger.warning("未指定 HLBD 数据路径, 跳过 HLBD")
             self._hlbd_texts = []
             return self._hlbd_texts
 
@@ -1261,10 +1329,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         _max_retries = 3
         for _attempt in range(_max_retries):
             try:
-                from apt.core.data.hlbd.hlbd_adapter import HLBDDataProcessor
-                processor = HLBDDataProcessor(data_path=self.hlbd_path)
-                processor.process_data(include_multilingual=True, include_separate_levels=True)
-                self._hlbd_texts = processor.get_training_texts()
+                self._hlbd_texts = load_hlbd_texts(self.hlbd_path, seed=self.seed + self.rank)
                 logger.info(f"HLBD 加载完成: {len(self._hlbd_texts)} 个样本")
                 return self._hlbd_texts
             except Exception as e:
@@ -1381,6 +1446,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                 "流式加载不需要下载完整数据集, 会按需从 HuggingFace Hub 拉取。"
             )
 
+        filter_fn = extra_kwargs.pop("filter_fn", None)
         kwargs = {"streaming": True, "split": "train"}
         kwargs.update(_HF_LOAD_KWARGS)
         kwargs.update(extra_kwargs)
@@ -1393,6 +1459,10 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         if self.world_size > 1:
             ds = ds.shard(num_shards=self.world_size, index=self.rank)
 
+        # 样本过滤 (如按编程语言); 放在 skip 之前, 使"已读条数"按过滤后计
+        if filter_fn is not None:
+            ds = ds.filter(filter_fn)
+
         # 重连时跳过已读过的样本 (由主循环在重连前设置)
         skip = getattr(self, "_pending_skip", 0)
         if skip:
@@ -1403,13 +1473,15 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
 
     def _extract_text(self, example: Dict[str, Any], source: str) -> Optional[str]:
         """从不同数据源的样本中提取文本"""
-        # --- Code 数据集: codeparrot/github-code 使用 "code" 字段 ---
+        # --- Code 数据集: codeparrot/github-code ---
+        # 旧脚本输出 "code"+"language"; 直读 parquet 时是 "content", 语言由扩展名推断
         if source == "code":
-            code = example.get("code", "")
+            code = example.get("code") or example.get("content") or ""
             if code:
                 # 可选: 加上文件路径作为上下文
                 path = example.get("path", "")
-                lang = example.get("language", "")
+                lang = example.get("language") or _CODE_EXT_TO_LANG.get(
+                    os.path.splitext(str(path))[1].lower(), "")
                 if path:
                     return f"# {path} ({lang})\n{code}"
                 return code
@@ -1502,11 +1574,21 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             "code": self.code_mode,
         }
 
-        def _target(name):
-            """返回 (target_dict, names_list, weights_list) 给 interleaved 或 sequential"""
-            if mode_map.get(name) == "sequential":
-                return sequential_sources, sequential_names, None
-            return interleaved_sources, interleaved_names, interleaved_weights
+        def _register_source(src_name, connect, w, mode, label):
+            """按 mode 把一个 HF 流注册为 interleaved 或 sequential 数据源, 并记录连接函数供重连"""
+            mode_map[src_name] = mode
+            if mode != "sequential":
+                self._init_source(src_name, connect, w, interleaved_sources,
+                                  interleaved_names, interleaved_weights, f"{label} [随机交替]")
+                return
+            try:
+                sequential_sources[src_name] = connect()
+                sequential_names.append(src_name)
+                sequential_weights[src_name] = w
+                self._stream_factories[src_name] = connect
+                logger.info(f"{label} [顺序遍历] 已连接")
+            except Exception as e:
+                logger.warning(f"{label} 连接失败, 跳过: {e}")
 
         # --- C4 (en): 始终 interleaved ---
         if self.use_c4 and self.weights.get("c4_en", 0) > 0:
@@ -1580,23 +1662,18 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                 logger.warning(f"ProLong 加载失败, 跳过: {e}")
 
         # --- Wikipedia (omarkamali/wikipedia-monthly) ---
+        # 多语言: wiki_langs=["en","zh"] → 数据源 "wiki" (en) + "wiki_zh", wiki 权重在各语言间平分
         if self.use_wiki and self.weights.get("wiki", 0) > 0:
-            td, tn, tw = _target("wiki")
-            w = self.weights["wiki"]
-            try:
-                wiki_stream = self._create_hf_stream(
-                    "omarkamali/wikipedia-monthly", "latest.en"
+            langs = self.wiki_langs or ["en"]
+            w = self.weights["wiki"] / len(langs)
+            for lang in langs:
+                src_name = "wiki" if lang == "en" else f"wiki_{lang}"
+                _cfg = f"latest.{lang}"  # 默认参数绑定, 避免循环闭包陷阱
+                _register_source(
+                    src_name,
+                    lambda c=_cfg: self._create_hf_stream("omarkamali/wikipedia-monthly", c),
+                    w, self.wiki_mode, f"Wikipedia ({lang}, wikipedia-monthly)",
                 )
-                td["wiki"] = wiki_stream
-                tn.append("wiki")
-                if tw is not None:
-                    tw.append(w)
-                else:
-                    sequential_weights["wiki"] = w
-                mode_label = "顺序遍历" if self.wiki_mode == "sequential" else "随机交替"
-                logger.info(f"Wikipedia (en, wikipedia-monthly) [{mode_label}] 已连接")
-            except Exception as e:
-                logger.warning(f"Wikipedia 连接失败, 跳过: {e}")
 
         # --- arXiv/数学 (EleutherAI/proof-pile-2: arXiv LaTeX源 + 代数计算栈 + 数学网页) ---
         # proof-pile-2 default 配置包含:
@@ -1604,66 +1681,51 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         #   algebraic-stack (11B tokens, Lean/Coq/Isabelle/CAS 形式化代码)
         #   open-web-math (15B tokens)
         # 合计 ~55B tokens，Llemma 7B/34B 预训练验证配方
+        # proof-pile-2 仓库只有旧式 dataset script (proof-pile-2.py), 新版 datasets 已不支持脚本;
+        # 数据本身是 jsonl.zst 文件, 这里用通用 json 加载器直接读 hf:// 上的数据文件 (需 zstandard)。
         if self.use_arxiv and self.weights.get("arxiv", 0) > 0:
-            td, tn, tw = _target("arxiv")
-            w = self.weights["arxiv"]
-            try:
-                arxiv_stream = self._create_hf_stream(
-                    "EleutherAI/proof-pile-2", "default"
-                )
-                td["arxiv"] = arxiv_stream
-                tn.append("arxiv")
-                if tw is not None:
-                    tw.append(w)
-                else:
-                    sequential_weights["arxiv"] = w
-                mode_label = "顺序遍历" if self.arxiv_mode == "sequential" else "随机交替"
-                logger.info(f"arXiv/数学 (proof-pile-2: LaTeX源+代数栈+数学网页) [{mode_label}] 已连接")
-            except Exception as e:
-                logger.warning(f"arXiv/proof-pile-2 连接失败, 跳过: {e}")
+            _pp2 = "hf://datasets/EleutherAI/proof-pile-2"
+            _pp2_files = [f"{_pp2}/{sub}/train/*.jsonl.zst"
+                          for sub in ("arxiv", "open-web-math", "algebraic-stack")]
+            _register_source(
+                "arxiv",
+                lambda: self._create_hf_stream("json", data_files={"train": _pp2_files}),
+                self.weights["arxiv"], self.arxiv_mode,
+                "arXiv/数学 (proof-pile-2: LaTeX源+数学网页+代数栈, 直读 jsonl.zst)",
+            )
 
         # --- FineMath (HuggingFaceTB/finemath: 高质量数学解题内容) ---
         # LLaMA-3.1-70B 打分过滤的数学网页内容
         #   finemath-3plus: 34B tokens (3-5 分)
         #   finemath-4plus:  9.6B tokens (4-5 分, 质量更高)
         if self.use_finemath and self.weights.get("finemath", 0) > 0:
-            td, tn, tw = _target("finemath")
-            w = self.weights["finemath"]
+            # FineMath 始终 interleaved (见 mode_map), 走 _init_source 以支持读取异常后重连
             _fm_config = self.finemath_config
-            try:
-                finemath_stream = self._create_hf_stream(
-                    "HuggingFaceTB/finemath", _fm_config
-                )
-                td["finemath"] = finemath_stream
-                tn.append("finemath")
-                if tw is not None:
-                    tw.append(w)
-                else:
-                    sequential_weights["finemath"] = w
-                logger.info(f"FineMath ({_fm_config}: 高质量数学解题内容) 已连接")
-            except Exception as e:
-                logger.warning(f"FineMath 连接失败, 跳过: {e}")
+            self._init_source(
+                "finemath",
+                lambda: self._create_hf_stream("HuggingFaceTB/finemath", _fm_config),
+                self.weights["finemath"],
+                interleaved_sources, interleaved_names, interleaved_weights,
+                f"FineMath ({_fm_config}: 高质量数学解题内容)",
+            )
 
         # --- GitHub Code (codeparrot/github-code) ---
+        # github-code 同样只有旧式脚本 (github-code.py); 数据是 data/train-*.parquet,
+        # 用通用 parquet 加载器直读, 语言过滤在 filter 中做 (数据里 Go 写作 "GO", 故忽略大小写)。
         if self.use_code and self.weights.get("code", 0) > 0:
-            td, tn, tw = _target("code")
-            w = self.weights["code"]
-            try:
-                code_stream = self._create_hf_stream(
-                    "codeparrot/github-code",
-                    languages=self.code_languages,
-                )
-                td["code"] = code_stream
-                tn.append("code")
-                if tw is not None:
-                    tw.append(w)
-                else:
-                    sequential_weights["code"] = w
-                langs = ", ".join(self.code_languages[:3])
-                mode_label = "顺序遍历" if self.code_mode == "sequential" else "随机交替"
-                logger.info(f"GitHub Code ({langs}...) [{mode_label}] 已连接")
-            except Exception as e:
-                logger.warning(f"GitHub Code 连接失败, 跳过: {e}")
+            # parquet 只有 repo_name/path/size/content/license, 没有 language 字段
+            # (旧脚本按扩展名推断语言), 这里同样按 path 扩展名过滤
+            _exts = _code_extensions(self.code_languages)
+            _register_source(
+                "code",
+                lambda: self._create_hf_stream(
+                    "parquet",
+                    data_files={"train": "hf://datasets/codeparrot/github-code/data/train-*.parquet"},
+                    filter_fn=lambda ex: os.path.splitext(str(ex.get("path", "")))[1].lower() in _exts,
+                ),
+                self.weights["code"], self.code_mode,
+                f"GitHub Code ({', '.join(self.code_languages[:3])}..., 直读 parquet)",
+            )
 
         # --- HLBD (本地, 循环采样): 始终 interleaved ---
         hlbd_texts = self._load_hlbd()
@@ -1704,16 +1766,43 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         sample_count = 0
         seq_round_robin = 0  # 轮询 sequential 数据源
 
+        def _reconnect(name, sources: dict, err: Exception) -> bool:
+            """
+            流读取异常后的处理。HF 流式生成器抛异常 (如 429 限流、zstd/fsspec 错误) 后即失效,
+            下次 next() 只会得到 StopIteration —— 旧逻辑会因此把数据源误判为"已耗尽/已遍历"。
+            这里退避后重连并跳过已读样本。返回 False 表示放弃 (无连接函数或连续失败过多)。
+            """
+            factory = self._stream_factories.get(name)
+            n_err = reconnect_errors.get(name, 0) + 1
+            reconnect_errors[name] = n_err
+            if factory is None or n_err > 8:
+                logger.warning(f"{name} 读取异常且无法重连, 停用该数据源: {err!r}")
+                return False
+            wait = min(120, 5 * 2 ** (n_err - 1))
+            logger.warning(f"{name} 读取异常 ({err!r}), {wait}s 后第 {n_err} 次重连 "
+                           f"(跳过已读 {consumed.get(name, 0)} 条)")
+            time.sleep(wait)
+            try:
+                self._pending_skip = consumed.get(name, 0)
+                sources[name] = factory()
+            except Exception as e2:
+                self._pending_skip = 0
+                logger.warning(f"{name} 重连失败: {e2!r}")
+            return True
+
         # 辅助: 从一个数据源取下一篇文档并 yield 所有 chunk
         def _yield_from_source(name, stream):
             """从数据源取一篇文档, 返回 chunk 生成器"""
             try:
                 example = next(stream)
+                consumed[name] = consumed.get(name, 0) + 1
+                reconnect_errors.pop(name, None)
             except StopIteration:
                 return None  # 已耗尽
             except Exception as e:
-                logger.warning(f"{name} 读取异常 (跳过): {e}")
-                return []  # 偶发 zstd/fsspec 错误, 视为空文档继续
+                if not _reconnect(name, sequential_sources, e):
+                    return None  # 放弃该源
+                return []  # 已重连, 本轮视为空文档
             text = self._extract_text(example, name)
             if text is None or len(text.strip()) < 10:
                 return []  # 空文档, 返回空 list (非 None, 表示未耗尽)
@@ -1829,27 +1918,8 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                         interleaved_exhausted.add(chosen)
                         continue
                     except Exception as e:
-                        # 生成器抛异常后即失效, 下次 next() 只会得到 StopIteration
-                        # (旧逻辑会因此把数据源误判为耗尽)。这里退避后重连并跳过已读样本。
-                        factory = self._stream_factories.get(chosen)
-                        n_err = reconnect_errors.get(chosen, 0) + 1
-                        reconnect_errors[chosen] = n_err
-                        if factory is None or n_err > 8:
-                            logger.warning(f"{chosen} 读取异常且无法重连, 停用该数据源: {e!r}")
+                        if not _reconnect(chosen, interleaved_sources, e):
                             interleaved_exhausted.add(chosen)
-                            continue
-                        wait = min(120, 5 * 2 ** (n_err - 1))
-                        logger.warning(
-                            f"{chosen} 读取异常 ({e!r}), {wait}s 后第 {n_err} 次重连 "
-                            f"(跳过已读 {consumed.get(chosen, 0)} 条)"
-                        )
-                        time.sleep(wait)
-                        try:
-                            self._pending_skip = consumed.get(chosen, 0)
-                            interleaved_sources[chosen] = factory()
-                        except Exception as e2:
-                            self._pending_skip = 0
-                            logger.warning(f"{chosen} 重连失败: {e2!r}")
                         continue
                     reconnect_errors.pop(chosen, None)  # 读取成功, 清零连续错误计数
 
@@ -3553,12 +3623,9 @@ def collect_tokenizer_corpus(
         logger.warning(f"FineWeb 采样失败: {e}")
 
     # HLBD (全量)
-    if hlbd_path and os.path.exists(hlbd_path):
+    if hlbd_path:
         try:
-            from apt.core.data.hlbd.hlbd_adapter import HLBDDataProcessor
-            processor = HLBDDataProcessor(data_path=hlbd_path)
-            processor.process_data(include_multilingual=True, include_separate_levels=True)
-            hlbd_texts = processor.get_training_texts()
+            hlbd_texts = load_hlbd_texts(hlbd_path, seed=None, dedup_repeats=True)
             texts.extend(hlbd_texts)
             logger.info(f"  HLBD 加载完成: {len(hlbd_texts)} 条")
         except Exception as e:
@@ -3598,7 +3665,9 @@ def parse_args():
 
     # --- 数据 ---
     parser.add_argument("--hlbd-path", type=str, default=None,
-                        help="HLBD 数据集路径 (可选)")
+                        help="HLBD 数据集路径 (可选)。可逗号分隔多个文件, '*N' 后缀表示上采样 N 倍, "
+                             "支持 Full 与 Hardcore 格式, 例: "
+                             "data/HLBD_Full_V2.json,data/HLBD_Hardcore_Full_V2.json*4")
     parser.add_argument("--datasets-dir", type=str, default=None,
                         help="数据集总目录 (放 curriculum.json 用于持续课程学习)")
     parser.add_argument("--no-c4", action="store_true", help="不使用 C4 (en)")
@@ -3640,6 +3709,9 @@ def parse_args():
     parser.add_argument("--weight-code", type=float, default=0.05,
                         help="GitHub Code 采样权重 (默认 0.05, 需 --use-code)")
     # 顺序遍历 vs 随机交替
+    parser.add_argument("--wiki-langs", type=str, nargs="+", default=["en"],
+                        help="Wikipedia 语言 (wikipedia-monthly 的 latest.<lang>), 如 --wiki-langs en zh; "
+                             "--weight-wiki 在各语言间平分")
     parser.add_argument("--wiki-mode", type=str, default="sequential",
                         choices=["sequential", "interleaved"],
                         help="Wiki 数据加载模式: sequential=顺序完整遍历, "
@@ -4363,6 +4435,7 @@ def main():
         use_code=args.use_code,
         code_languages=args.code_languages,
         wiki_mode=args.wiki_mode,
+        wiki_langs=args.wiki_langs,
         arxiv_mode=args.arxiv_mode,
         code_mode=args.code_mode,
         seed=args.seed,
