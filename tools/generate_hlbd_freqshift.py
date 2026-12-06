@@ -19,6 +19,8 @@ HLBD 频移思维 (FreqShift) 数据集生成器 — 正 / 反 / 合 三式 + �
            常识反训练留出集里的事实整条跳过, 两份数据可以一起训练而不泄漏留出
   比较     真实有序事实 (动物大小 / 行星大小 / 山峰高低 / 朝代早晚 ...) + 随机数字: A比B大 ↔ B比A小, 含传递推理
   亲属     A是B的父亲 ↔ B是A的儿子 (按 B 的性别选女儿/儿子), 老师↔学生, 师父↔徒弟 ...
+           问答写成「反过来，B是A的什么人？」: 与联想思维的两跳亲属题 (「按辈分推算，A是C的什么人？」)
+           区分开, 否则两份数据一起训练时问法相似、答案体系不同, 互相干扰
   方位     照片里A在B的左边 ↔ B在A的右边; 排队A在B前面 ↔ B在A后面; 书在桌子上面 ↔ 桌子在书下面
   句式     猫抓住了老鼠 ↔ 老鼠被猫抓住了 ↔ 猫把老鼠抓住了 (主动 / 被动 / 把字句)
   因果     因为下雨了，所以地面湿了 ↔ 地面湿了，是因为下雨了
@@ -28,7 +30,7 @@ HLBD 频移思维 (FreqShift) 数据集生成器 — 正 / 反 / 合 三式 + �
 
 留出评估 (举一反三泛化):
   比较 / 亲属 / 方位 / 句式 / 算术 的一部分组合在训练文本里完全不出现。留出题把前提写在题目里, 问换方向后的说法,
-  例如「问题: 赵磊是周婷的爷爷。周婷是赵磊的什么人？ -> 答案: 孙女」。
+  例如「问题: 赵磊是周婷的爷爷。反过来，周婷是赵磊的什么人？ -> 答案: 孙女」。
   答对 = 学会了 "换方向" 这个操作, 而不是背过这句话。
 
 输出:
@@ -357,13 +359,14 @@ def block_kinship(rng, n_train, n_hold):
     rng.shuffle(combos)
     held = [c for c in combos if frozenset(c[:2]) in held_sets][:n_hold]
     train = [c for c in combos if frozenset(c[:2]) not in held_sets][:n_train]
-    hold = [(f"{a}是{b}的{r}。{b}是{a}的什么人？", inv, [f"{a}是{b}的{r}", f"{b}是{a}的{inv}"])
+    # 问句带 "反过来，" (换方向), 与联想思维的两跳亲属题 "按辈分推算，" (串联) 区分
+    hold = [(f"{a}是{b}的{r}。反过来，{b}是{a}的什么人？", inv, [f"{a}是{b}的{r}", f"{b}是{a}的{inv}"])
             for a, b, r, inv in held]
     lines = []
     for a, b, r, inv in train:
         lines.append(triad(f"{a}是{b}的{r}。", f"{b}是{a}的{inv}。", f"{a}是{b}的{r}，{b}是{a}的{inv}。"))
-        lines.append(qa(f"{a}是{b}的{r}。{b}是{a}的什么人？", inv))
-        lines.append(qa(f"{b}是{a}的{inv}。{a}是{b}的什么人？", r))
+        lines.append(qa(f"{a}是{b}的{r}。反过来，{b}是{a}的什么人？", inv))
+        lines.append(qa(f"{b}是{a}的{inv}。反过来，{a}是{b}的什么人？", r))
     # 举一反三: 称谓对照
     for rm, rf, im, inf in KINSHIP:
         for r in dict.fromkeys(x for x in (rm, rf) if x):
