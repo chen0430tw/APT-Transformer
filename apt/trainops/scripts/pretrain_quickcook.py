@@ -4064,8 +4064,10 @@ STAGE_PRESETS = {
                   use_wiki=True, wiki_langs=["zh"], wiki_mode="interleaved", weight_wiki=0.05,
                   use_smollm=True, weight_smollm=0.10, weight_mc4=0.05,
                   use_finemath=True, weight_finemath=0.02, weight_hlbd=0.58),
-    # 对话 SFT (= qc_sft): 只用 --sft-data, 只对助手回答计算 loss
-    "sft": dict(max_steps=6000, lr=1e-4, **_CONT),
+    # 对话 SFT: 只用 --sft-data, 只对助手回答计算 loss。
+    # --sft-data 里要混入 HLBD 问答回放 (tools/hlbd_to_sft.py 生成, '*4'), 否则 think 学到的能力会被洗掉;
+    # lr 5e-5 (2026-12 实验: 各项都比当初 qc_sft 的 1e-4 好)
+    "sft": dict(max_steps=6000, lr=5e-5, **_CONT),
     # 数学推理强化 (旧 --stage 2, 不在主线上)
     "math": dict(use_arxiv=True, use_finemath=True, finemath_config="finemath-4plus",
                  use_cosmopedia=True, cosmopedia_subset="auto_math_text", use_code=True,

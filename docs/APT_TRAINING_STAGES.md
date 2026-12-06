@@ -10,8 +10,11 @@ stage1 ─→ stage2 ─→ stage3 ─→ extra ─→ extra_zh ─→ think ─
 语言底座    中文加重   结构映射    额外训练     额外训练      思维训练    对话
 (cook2)              +知识数据源  ·英文知识    ·中文知识
                                             +常识反训练
-└──────── 已完成 ────────┘    └──────────── 待训练 (nano5) ────────────┘
+└──────────────────────── 全部完成 (2026-12-06) ────────────────────────┘
 ```
+
+extra 之后各阶段在 vast.ai 单卡 B200 上从 stage3 30k 一次跑完 (约 42 步/秒, 每个 30k 阶段约 13 分钟)。
+**目前最好的模型**: 问答格式用 `think`, 对话用 `sft` (HLBD 回放, lr 5e-5)。各阶段结果见第 3 节。
 
 每个阶段都从上一阶段的最终权重续训 (`--resume-weights-only`: 只取权重, 优化器和学习率调度从头开始)。
 学习率按 quickcook 的余弦调度: 前 10% 步预热到 `--lr`, 之后降到 0。
@@ -42,14 +45,14 @@ stage1 ~ extra_zh 的配置与当初在 B200 上的实际运行一致 (命令取
 - 结果: 中文常识探针 0/25, 英文 0/15。之后所有续训实验 (rev4 ~ rev8) 都从这里开始。
 - 检查点: 本地 `.temp/checkpoints/apt_stage3_step30000_weights.pt`, nano5 `/work/twsuday816/rev4/apt_stage3_step30000_weights.pt`。
 
-### extra 额外训练·英文知识 (= qc_extra, 待重跑)
+### extra 额外训练·英文知识 (= qc_extra, 已完成)
 
 - 30k 步, lr 2e-4。
 - 数据: SmolLM-Corpus (cosmopedia-v2 + fineweb-edu-dedup) **0.55** / Chinese-C4 0.15 / 中文维基 0.08 / FineMath 0.05 /
   HLBD (Full + Hardcore ×3) 0.12。不用 C4、FineWeb。
-- 当初结果: 中文常识探针 0/25, 英文 0/15。当初的检查点在 B200 上, 已经没有了。
+- 结果: 中文常识探针 0/25, 英文 0/15, 与当初 qc_extra 相同; 其余各项都在 0 ~ 5%。
 
-### extra_zh 额外训练·中文知识 (= qc_extra_zh + 常识反训练, 待重跑)
+### extra_zh 额外训练·中文知识 (= qc_extra_zh + 常识反训练, 已完成)
 
 - 30k 步, lr 2e-4。
 - 数据: 百度百科 **0.30** / 中文 Cosmopedia 0.18 / 中文维基 0.08 / SmolLM 0.15 (防止英文知识遗忘) / Chinese-C4 0.05 /
@@ -59,24 +62,61 @@ stage1 ~ extra_zh 的配置与当初在 B200 上的实际运行一致 (命令取
 - 百科流不做机械反序 (`--baike-reverse-prob 0`): 实验中 jieba / BPE 切分的百科反序都没有增益。
 - 当初结果 (无常识反训练): 中文常识探针 2/25。
 - 验收: 中文常识探针 ≥ 5/25; 常识反训练留出·反方向问答 ≥ 20%。
+- 结果: **两项都没达到**。中文常识探针 1/25, 反方向问答 6.6%; 常识反训练只占 HLBD 0.12 的一部分, 训练内问答也只有 63.5%。
+  到 think 把 HLBD 权重提到 0.58 后才练到 93.5% / 44.1%, 说明常识反训练需要足够的曝光量。
 
-### think 思维训练 (= rev8 配置, 待训练)
+### think 思维训练 (= rev8 配置, 已完成)
 
 - 30k 步, lr 1e-4。
 - HLBD: Full + Hardcore ×3 + 常识反训练 ×15 + 频移 (`HLBD_FreqShift.txt`) ×6 + 联想 (`HLBD_Association.txt`) ×10, 权重 0.58;
   其余: 百科 0.40 / 中文 Cosmopedia 0.10 / 中文维基 0.05 / SmolLM 0.10 / Chinese-C4 0.05 / FineMath 0.02。
 - HLBD 权重 0.58 与 rev8 相同: 每加一份数据都要上调 HLBD 权重, 让已有数据每行的曝光量不被稀释。
 - 验收 (rev8 从 stage3 续训时的成绩): 频移留出 ≥ 85%, 联想·给前提 ≥ 85%, 联想·记忆 (非类属) ≥ 25%。
-- 训练前要先处理: 频移问 "B 是 A 的什么人" (儿子/女儿), 联想问 "A 是 C 的什么人" (外公/舅舅), 问法相似、答案体系不同,
-  rev8 里频移亲属留出因此从 88% 降到 74%。
+- 亲属问法冲突已修 (3363d82): 频移问 "…。反过来，B是A的什么人？" (换方向), 联想问 "…。按辈分推算，A是C的什么人？" (两跳串联);
+  修之前问法相似、答案体系不同, rev8 里频移亲属留出从 88% 降到 74%。
+- 结果: 频移留出 96.5% (亲属 96.7%, rev8 74%), 联想·给前提 84.2%, 联想·记忆 (非类属) 35.0%, 反方向问答 44.1% (rev8 16.2%),
+  中文常识探针 4/25。只有联想·给前提差验收线 0.8 个百分点: 其中亲属题从 rev8 的 98.1% 降到 84.6%, 原因还没查。
 
-### sft 对话 (= qc_sft, 待训练)
+### sft 对话 (已完成, 带 HLBD 回放)
 
-- 6k 步, lr 1e-4, `--sft-data` coig-cqia + belle 多轮对话, 只对助手回答计算 loss。
-- 当初是从 stage3 直接做的; 主线改为接在 think 之后, 让对话模型带上额外训练和思维训练的成果。
-- 验收: 能正常多轮对话; think 阶段的各项留出下降不超过 5 个百分点。
+- 6k 步, **lr 5e-5**, 只对助手回答计算 loss。`--sft-data`: COIG-CQIA (44,693 条) + Belle 多轮对话 (99,997 条) +
+  **HLBD 问答回放 ×4** (`tools/hlbd_to_sft.py` 把常识反训练 / 频移 / 联想里的 12,149 条问答转成对话, 已核对不含留出题),
+  回放约占 25%。对话数据用 `scripts/prepare_apt_datasets.py --sft` 生成。
+- 当初的 qc_sft 是从 stage3 直接做的; 主线改为接在 think 之后, 让对话模型带上额外训练和思维训练的成果。
+- **不带回放会把 think 的能力全部洗掉**: 只用对话数据 (lr 1e-4) 训完后, 频移留出 96.5% → 0.2%, 常识反训练训练内问答
+  93.5% → 6.0%; 改用对话模板提问也一样 (回答只是复述题目), 是真的遗忘而不是换了作答格式。
+- 带回放后, 上下文推理在对话里保住了 (对话模板下频移 94.2%、联想·给前提 93.8%), 但凭记忆的部分仍然大幅下降
+  (常识正反问答 93.5% → 59.5%, 反方向问答 44.1% → 16.9%, 联想·记忆 35.0% → 3.3%): 每条事实被回放的次数远少于 think 阶段。
+  lr 5e-5 各项都比 1e-4 好。
+- 副作用: 问 "中国的首都是哪里？" 时会先写一段 "回忆〔…〕" 再答, 这是频移数据里回忆链的格式 (实验已证明它对凭记忆反答无效)。
+- 验收 (能正常多轮对话; think 的各项留出下降不超过 5 个百分点): 上下文推理达到, 凭记忆的几项没有达到。
+- 可以再试: 回放加大到 ×8 ~ 12 并把 lr 降到 3e-5; 把事实陈述句也做成对话放进回放; 从频移数据里去掉回忆链。
 
-## 3. 用 quickcook 跑: `--stage`
+## 3. 各阶段结果 (2026-12-06, vast.ai B200)
+
+贪心解码; 问答格式 = "问题: X -> 答案:", 输出第一行含标准答案即判对。对话模板 = "用户：X\n助手：" (SFT 的格式), 判分同上。
+
+| 评估 | stage3 | extra | extra_zh | **think** | sft 无回放 (lr 1e-4) | sft 回放 ×4 lr 1e-4 | **sft 回放 ×4 lr 5e-5** |
+|---|---|---|---|---|---|---|---|
+| 中文 / 英文常识探针 | 0/25, 0/15 | 0/25, 0/15 | 1/25, 1/15 | 4/25, 0/15 | 5/25, 0/15 | 6/25, 0/15 | 6/25, 0/15 |
+| 常识反训练·训练内问答 | 0% | 0% | 63.5% | **93.5%** | 6.0% | 50.5% | 59.5% |
+| 留出事实·百科方向问答 | 0% | 0% | 50.0% | **84.4%** | 8.3% | 53.1% | 62.5% |
+| 反方向问答 (需泛化) | 0% | 0% | 6.6% | **44.1%** | 1.5% | 8.1% | 16.9% |
+| 频移留出合计 | 0.5% | 0.4% | 1.2% | **96.5%** | 0.2% | 87.3% | 91.9% |
+| 　其中亲属 | 0% | 0% | 0% | 96.7% | 0% | 96.0% | 97.3% |
+| 联想·给前提 | 6.9% | 4.4% | 12.8% | 84.2% | 24.6% | 84.2% | 84.7% |
+| 联想·记忆 (非类属) | 3.3% | 1.7% | 10.0% | **35.0%** | 15.0% | 3.3% | 3.3% |
+| 对话模板·频移留出 (抽 120) | — | — | — | 23.3%* | 21.7%* | 95.8% | 94.2% |
+| 对话模板·联想·给前提 (抽 80) | — | — | — | 50.0%* | 23.8%* | 93.8% | 93.8% |
+| 对话模板·反方向问答 | — | — | — | 14.0% | 1.5% | 12.5% | 19.9% |
+
+\* think 没学过对话模板, 无回放 sft 只是复述题目; 这几个数字主要来自宽松判分 (复述题目里的 "前面还是后面" 也算含答案)。
+stage3 的频移 / 联想评估用的是修亲属问句之前的题目 (同一批题, 只差提示词), 其余阶段用修之后的。
+
+检查点 (本地): `.temp/checkpoints/apt_{extra,extra_zh,think}_step30000.pt`, `apt_{sft,sft_rp1e4,sft_rp5e5}_step6000.pt`
+(sft = 无回放, sft_rp* = 带回放); 评估原始输出、日志和评估脚本在 `.temp/run_b200_20261206/`。
+
+## 4. 用 quickcook 跑: `--stage`
 
 命令行里显式给出的参数优先, 预设不会覆盖 (例如 `--stage think --lr 5e-5` 用 5e-5)。启动时会打印实际用了哪些预设值。
 除 `1` 和 `math` 外, 没给 `--resume` 会直接报错; `--stage sft` 没给 `--sft-data` 也会报错。
@@ -88,13 +128,19 @@ COMMON="--model-arch apt --d-model 512 --num-heads 8 --num-layers 4 --max-seq-le
 python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage extra    --resume apt_stage3_step30000_weights.pt --output-dir extra
 python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage extra_zh --resume extra/checkpoint_step_30000.pt    --output-dir extra_zh
 python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage think    --resume extra_zh/checkpoint_step_30000.pt --output-dir think
+python scripts/prepare_apt_datasets.py --sft --output-dir sft_data
+python tools/hlbd_to_sft.py --out sft_data/hlbd_sft_replay.json \
+  data/HLBD_Commonsense_Reverse.txt data/HLBD_FreqShift.txt data/HLBD_Association.txt \
+  --holdout data/HLBD_Commonsense_Reverse_holdout.json data/HLBD_FreqShift_holdout.json data/HLBD_Association_holdout.json
 python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft      --resume think/checkpoint_step_30000.pt    --output-dir sft \
-  --sft-data coig-cqia_train.json,belle-multiturn_train.json
+  --sft-data sft_data/coig-cqia_train.json,sft_data/belle-multiturn_train.json,sft_data/hlbd_sft_replay.json*4
 ```
+
+在 Blackwell (B200) 上要显式加 `--gradient-accumulation 1`: quickcook 检测到 Blackwell 时会把没显式给出的梯度累积改成 2。
 
 `--stage math` 是旧的数学推理强化配置 (proof-pile-2 / finemath-4plus / auto_math_text / 代码), 不在主线上。
 
-## 4. 每个阶段统一跑的评估
+## 5. 每个阶段统一跑的评估
 
 | 评估 | 脚本 (nano5) | 看什么 |
 |---|---|---|
@@ -102,11 +148,16 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft      --res
 | 常识反训练留出 | `rev5/evalrev.py` | 训练内问答 / 百科方向 / 凭记忆反答 |
 | 频移留出 | `rev6/evalfs.py` | 换方向 |
 | 联想留出 | `rev8/evalassoc.py` | 两跳串联 |
+| 对话模板 | `evalchat.py` | 同一批留出题分别用问答格式和对话模板提问, 区分 "遗忘" 和 "换了作答格式" |
 
-这四个评估脚本目前只在 nano5 和本地临时目录里, 还没放进仓库。
+这些评估脚本还没放进仓库; 改成 B200 路径的副本在 `.temp/run_b200_20261206/`, 前四个的原件在 nano5 对应目录。
 从 extra 开始每个阶段都跑全部评估, 任何一项比上一阶段下降超过 10 个百分点就先停下排查, 不进入下一阶段。
 
-## 5. 成本 (nano5 normal2, H200 150 元/GPU 小时, 实测约 12 ~ 13 步/秒)
+## 6. 成本
+
+实际: extra → sft 在 vast.ai 单卡 B200 上跑完用了约 54 分钟 (约 42 步/秒), 带回放重做 SFT 两个学习率并行约 13 分钟 (含评估)。
+
+在 nano5 上的估算 (normal2, H200 150 元/GPU 小时, 实测约 12 ~ 13 步/秒):
 
 | 阶段 | 步数 | 单卡时长 (含启动) | 约计 |
 |---|---|---|---|
@@ -117,7 +168,7 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft      --res
 | 评估 (每阶段) | — | 约 0.05 小时 | 10 元 |
 | 合计 | | 约 2.6 小时 | 约 410 元 |
 
-## 6. 已做过的偏离主线的实验
+## 7. 已做过的偏离主线的实验
 
 | 实验 | 起点 | 内容 | 结果 |
 |---|---|---|---|
@@ -126,11 +177,12 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft      --res
 
 合并额外训练的反方向问答 (50.7%) 远高于 rev5 ~ rev8 (10 ~ 22%), 但和那些实验相比同时改了步数 (60k)、学习率 (3e-4)、
 HLBD 组成 (没有 Hardcore, 常识反训练占比更高), 而且百科 / 维基里本来就有一部分反方向的自然句, 几个因素的贡献还分不开。
-主线的 extra_zh 结果出来后可以和它对照。
+和主线对照: 主线 extra_zh 的反方向问答只有 6.6%, think 为 44.1%; 合并版在 HLBD 0.20、60k 步下达到 50.7%,
+再次说明常识反训练的效果主要取决于曝光量。
 
-## 7. 待定
+## 8. 待定
 
-- **模型规模**: d512 × 4 约 47M 参数, 其中嵌入约 34M, 非嵌入只有约 13M; 中文常识探针一直在 0 ~ 3/25, 主要瓶颈可能在容量。
+- **模型规模**: d512 × 4 约 47M 参数, 其中嵌入约 34M, 非嵌入只有约 13M; 中文常识探针一直在 0 ~ 6/25, 主要瓶颈可能在容量。
   换更大的模型 (如 d768 × 12) 要从 stage1 重新训练, 成本约增加 10 倍。
 - **读资料作答数据**: 实验表明凭记忆反答很难训练出来, 题目里给出前提时换方向能到 90%; 推理时检索 + 读资料作答是补救办法,
   需要新写生成器 (资料句按百科方向写, 问题按反方向问, 混入无关句), 做好后加进 think。
