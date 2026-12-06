@@ -25,6 +25,16 @@ This directory contains datasets for APT-Transformer training.
   - 常识反训练留出集里的事实不写进本数据集, 两份数据可以一起训练
   - 由 `tools/generate_hlbd_freqshift.py` 生成; quickcook 用法: `--hlbd-path "...,data/HLBD_FreqShift.txt*8"`
 
+- `HLBD_Association.txt` - HLBD 联想思维 (事实 / 联想 / 关联 两跳推理链), 纯文本一行一条
+  - 每条写成 `事实：苹果是红色的。 联想：红色是一种色彩。 关联：所以苹果有色彩。`, 两跳事实各自另起一行,
+    再配 "推理链作答" 和 "题目给出前提" 两种问答; 链的方向都从 A 往前走, 不需要反向回忆
+  - 数据块: 属性 / 类属 (类的特征传给成员) / 地点 (景点→城市→省或国家) / 大洲 / 化学 (化学式→元素, 自动拆分) /
+    世纪 (年份自动换算) / 作品 (作者的时代) / 食性 / 材料性质 / 天体 / 亲属组合 (父亲的母亲→奶奶, 只考给前提), 共 1588 条链
+  - `HLBD_Association_holdout.json`: 两跳组合留出集, 两跳事实在训练里各自出现, 但链、结论和问题都不出现;
+    `联想组合_记忆` 只给问题, `联想组合_给前提` 在题目里写出两跳事实
+  - 不使用常识反训练留出事实的 s→o 表述, 可与 HLBD_Commonsense_Reverse 一起训练
+  - 由 `tools/generate_hlbd_association.py` 生成; quickcook 用法: `--hlbd-path "...,data/HLBD_Association.txt*10"`
+
 ## Dataset Format
 
 All datasets use JSON format with the following structure:
