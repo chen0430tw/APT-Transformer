@@ -4015,55 +4015,64 @@ def collect_tokenizer_corpus(
 # ============================================================================
 
 # ---------------------------------------------------------------------------
-# 训练阶段预设 (主线 S1~S5, 设计与验收标准见 docs/APT_TRAINING_STAGES.md)
+# 训练阶段预设 (APT 训练主线, 设计与验收标准见 docs/APT_TRAINING_STAGES.md)
+#   1 -> 2 -> 3 -> extra -> extra_zh -> think -> sft
+#   stage1~3 / extra / extra_zh 的配置与当初 B200 上的实际运行一致 (cook2 / qc_stage2 / qc_stage3 /
+#   qc_extra / qc_extra_zh); 当初的 HLBD 用的是剔除留出的 stage2/HLBD_train.json 与 stage3/HC_train.json,
+#   这两份不在仓库里, 预设改用仓库里的完整版 HLBD_Full_V2 / HLBD_Hardcore_Full_V2。
 # ---------------------------------------------------------------------------
 _REPO_DATA = Path(__file__).resolve().parents[3] / "data"
 
-# 各阶段 HLBD 文件与上采样倍数 (倍数沿用 rev5~rev8 实验, 见 data/README.md)
-_HLBD_S1 = (("HLBD_Full_V2.json", 1),)
-_HLBD_S2 = (("HLBD_Full_V2.json", 1), ("HLBD_Commonsense_Reverse.txt", 15))
-_HLBD_S3 = _HLBD_S2 + (("HLBD_Hardcore_Full_V2.json", 3),)
-_HLBD_S4 = _HLBD_S3 + (("HLBD_FreqShift.txt", 6), ("HLBD_Association.txt", 10))
+# 各阶段 HLBD 文件与上采样倍数 (常识反训练 / 频移 / 联想的倍数沿用 rev5~rev8 实验, 见 data/README.md)
+_HLBD_MAP = (("HLBD_Full_V2.json", 1),)
+_HLBD_HC = _HLBD_MAP + (("HLBD_Hardcore_Full_V2.json", 3),)
+_HLBD_ZH = _HLBD_HC + (("HLBD_Commonsense_Reverse.txt", 15),)
+_HLBD_THINK = _HLBD_ZH + (("HLBD_FreqShift.txt", 6), ("HLBD_Association.txt", 10))
 
-# S2~S4 的知识 + 语言流: 不用 C4 (英文网页), 中英文维基交替
-_KNOWLEDGE_FLAGS = dict(
-    no_c4=True, use_zh_knowledge=True, use_wiki=True, wiki_langs=["zh", "en"],
-    wiki_mode="interleaved", use_smollm=True, use_finemath=True,
-)
-
-
-def _knowledge_weights(hlbd):
-    """S2 的知识/语言比例按 (1 - hlbd) 等比缩放, 再加上 HLBD 权重 (采样时会整体归一化)"""
-    base = dict(weight_baike=0.30, weight_zh_cosmopedia=0.12, weight_wiki=0.10,
-                weight_smollm=0.12, weight_mc4=0.06, weight_fineweb=0.06,
-                weight_finemath=0.04)                       # 合计 0.80
-    k = (1.0 - hlbd) / 0.80
-    w = {n: round(v * k, 4) for n, v in base.items()}
-    w["weight_hlbd"] = hlbd
-    return w
-
+_CONT = dict(resume_weights_only=True)   # stage2 之后都从上一阶段权重续训, 优化器与调度从头开始
 
 STAGE_PRESETS = {
-    # S1 语言底座: cook2 的配置 (从零, 默认 C4/mC4/FineWeb + HLBD_Full_V2)
-    "1": dict(max_steps=100000, lr=6e-4, hlbd_path=_HLBD_S1,
+    # stage1 语言底座 (= cook2): 从零, 默认 Web 混合 + HLBD 映射
+    "1": dict(max_steps=100000, lr=6e-4, hlbd_path=_HLBD_MAP,
               weight_c4=0.35, weight_mc4=0.20, weight_fineweb=0.25, weight_hlbd=0.10),
-    # S2 双向知识注入: 常识反训练 (带 "反序:") 和知识源同时出现; 百科流不做机械反序 (实验无增益)
-    "2": dict(max_steps=60000, lr=3e-4, hlbd_path=_HLBD_S2, resume_weights_only=True,
-              baike_reverse_prob=0.0, **_KNOWLEDGE_FLAGS, **_knowledge_weights(0.20)),
-    # S3 结构映射: 加 Hardcore, 知识流 0.70 回放
-    "3": dict(max_steps=30000, lr=2e-4, hlbd_path=_HLBD_S3, resume_weights_only=True,
-              **_KNOWLEDGE_FLAGS, **_knowledge_weights(0.30)),
-    # S4 思维训练: 加频移 / 联想; HLBD 占比 0.45 ≈ rev8 的 0.58 / 1.30, 已有文件每行曝光量与 rev8 一致
-    "4": dict(max_steps=30000, lr=1e-4, hlbd_path=_HLBD_S4, resume_weights_only=True,
-              **_KNOWLEDGE_FLAGS, **_knowledge_weights(0.45)),
-    # S5 对话对齐: SFT 模式只用 --sft-data, 只对助手回答计算 loss
-    "5": dict(max_steps=6000, lr=1e-4, resume_weights_only=True),
-    # 数学推理强化 (原 --stage 2)
+    # stage2 中文加重 (= qc_stage2): Chinese-C4 提到 0.40
+    "2": dict(max_steps=20000, lr=2e-4, hlbd_path=_HLBD_MAP, **_CONT,
+              weight_c4=0.25, weight_mc4=0.40, weight_fineweb=0.25, weight_hlbd=0.10),
+    # stage3 结构映射 + 知识数据源 (= qc_stage3): 加 Hardcore ×3, 开中英文维基 / FineMath / Cosmopedia / arXiv / 代码
+    "3": dict(max_steps=30000, lr=2e-4, hlbd_path=_HLBD_HC, **_CONT,
+              weight_c4=0.12, weight_mc4=0.24, weight_fineweb=0.08, weight_hlbd=0.25,
+              use_wiki=True, wiki_langs=["en", "zh"], wiki_mode="interleaved", weight_wiki=0.12,
+              use_finemath=True, weight_finemath=0.06, use_cosmopedia=True, weight_cosmopedia=0.08,
+              use_arxiv=True, arxiv_mode="interleaved", weight_arxiv=0.02,
+              use_code=True, code_mode="interleaved", weight_code=0.03),
+    # 额外训练·英文知识 (= qc_extra): SmolLM-Corpus (cosmopedia-v2 + fineweb-edu) 为主
+    "extra": dict(max_steps=30000, lr=2e-4, hlbd_path=_HLBD_HC, **_CONT,
+                  no_c4=True, no_fineweb=True, use_smollm=True, weight_smollm=0.55, weight_mc4=0.15,
+                  use_wiki=True, wiki_langs=["zh"], wiki_mode="interleaved", weight_wiki=0.08,
+                  use_finemath=True, weight_finemath=0.05, weight_hlbd=0.12),
+    # 额外训练·中文知识 (= qc_extra_zh) + 常识反训练: 中文事实第一次大量出现时就带正反两个方向
+    "extra_zh": dict(max_steps=30000, lr=2e-4, hlbd_path=_HLBD_ZH, **_CONT,
+                     no_c4=True, no_fineweb=True, use_zh_knowledge=True, baike_reverse_prob=0.0,
+                     weight_baike=0.30, weight_zh_cosmopedia=0.18,
+                     use_wiki=True, wiki_langs=["zh"], wiki_mode="interleaved", weight_wiki=0.08,
+                     use_smollm=True, weight_smollm=0.15, weight_mc4=0.05,
+                     use_finemath=True, weight_finemath=0.03, weight_hlbd=0.12),
+    # 思维训练 (= rev8 配置): 加频移 ×6 / 联想 ×10, HLBD 0.58 让已有数据每行曝光量不被稀释
+    "think": dict(max_steps=30000, lr=1e-4, hlbd_path=_HLBD_THINK, **_CONT,
+                  no_c4=True, no_fineweb=True, use_zh_knowledge=True, baike_reverse_prob=0.0,
+                  weight_baike=0.40, weight_zh_cosmopedia=0.10,
+                  use_wiki=True, wiki_langs=["zh"], wiki_mode="interleaved", weight_wiki=0.05,
+                  use_smollm=True, weight_smollm=0.10, weight_mc4=0.05,
+                  use_finemath=True, weight_finemath=0.02, weight_hlbd=0.58),
+    # 对话 SFT (= qc_sft): 只用 --sft-data, 只对助手回答计算 loss
+    "sft": dict(max_steps=6000, lr=1e-4, **_CONT),
+    # 数学推理强化 (旧 --stage 2, 不在主线上)
     "math": dict(use_arxiv=True, use_finemath=True, finemath_config="finemath-4plus",
                  use_cosmopedia=True, cosmopedia_subset="auto_math_text", use_code=True,
                  weight_c4=0.10, weight_mc4=0.08, weight_fineweb=0.10, weight_code=0.12,
                  weight_arxiv=0.15, weight_finemath=0.10, weight_cosmopedia=0.05),
 }
+_STAGE_NEEDS_RESUME = ("2", "3", "extra", "extra_zh", "think", "sft")
 
 
 def apply_stage_preset(args):
@@ -4269,18 +4278,20 @@ def parse_args():
     parser.add_argument("--gradient-checkpointing", action="store_true",
                         help="启用梯度检查点 (省显存)")
 
-    # --- 训练阶段速记 (主线 S1~S5, 见 docs/APT_TRAINING_STAGES.md) ---
+    # --- 训练阶段速记 (主线 1 -> 2 -> 3 -> extra -> extra_zh -> think -> sft, 见 docs/APT_TRAINING_STAGES.md) ---
     # --stage 给出数据源、权重、HLBD 文件、步数、学习率的推荐值; 命令行显式给出的参数优先, 不会被覆盖。
     parser.add_argument(
         "--stage", type=str, default=None, choices=sorted(STAGE_PRESETS),
         help="训练阶段速记: "
-             "1=语言底座 (从零, Web 混合 + HLBD_Full_V2); "
-             "2=双向知识注入 (百科/维基/教科书 + 常识反训练); "
-             "3=结构映射 (HLBD Full + Hardcore, 知识回放); "
-             "4=思维训练 (频移 + 联想, 曝光量与 rev8 对齐); "
-             "5=对话对齐 (SFT, 需 --sft-data); "
-             "math=数学推理强化 (proof-pile-2 / finemath / cosmopedia / code, 原 --stage 2). "
-             "2~5 需要 --resume 指向上一阶段的检查点, 并自动启用 --resume-weights-only",
+             "1=语言底座 (从零, Web 混合 + HLBD 映射, 即 cook2); "
+             "2=中文加重 (Chinese-C4 0.40); "
+             "3=结构映射 + 知识数据源 (Hardcore ×3, 维基/FineMath/Cosmopedia/arXiv/代码); "
+             "extra=额外训练·英文知识 (SmolLM-Corpus); "
+             "extra_zh=额外训练·中文知识 (百科/中文 Cosmopedia/中文维基 + 常识反训练); "
+             "think=思维训练 (频移 + 联想); "
+             "sft=对话 SFT (需 --sft-data); "
+             "math=数学推理强化 (旧 --stage 2, 不在主线上). "
+             "除 1 和 math 外都需要 --resume 指向上一阶段的检查点, 并自动启用 --resume-weights-only",
     )
 
     # --- 缓存 & 杂项 ---
@@ -4413,10 +4424,10 @@ def parse_args():
     argv_opts = {a.split("=", 1)[0] for a in sys.argv[1:] if a.startswith("--")}
     args._explicit = {act.dest for act in parser._actions
                       if any(o in argv_opts for o in act.option_strings)}
-    if args.stage in ("2", "3", "4", "5") and not args.resume:
+    if args.stage in _STAGE_NEEDS_RESUME and not args.resume:
         parser.error(f"--stage {args.stage} 需要 --resume 指向上一阶段的检查点")
-    if args.stage == "5" and not args.sft_data:
-        parser.error("--stage 5 (对话对齐) 需要 --sft-data")
+    if args.stage == "sft" and not args.sft_data:
+        parser.error("--stage sft 需要 --sft-data")
     return args
 
 
