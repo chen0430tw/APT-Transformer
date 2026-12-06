@@ -4014,6 +4014,79 @@ def collect_tokenizer_corpus(
 # 第六部分: CLI 入口
 # ============================================================================
 
+# ---------------------------------------------------------------------------
+# 训练阶段预设 (主线 S1~S5, 设计与验收标准见 docs/APT_TRAINING_STAGES.md)
+# ---------------------------------------------------------------------------
+_REPO_DATA = Path(__file__).resolve().parents[3] / "data"
+
+# 各阶段 HLBD 文件与上采样倍数 (倍数沿用 rev5~rev8 实验, 见 data/README.md)
+_HLBD_S1 = (("HLBD_Full_V2.json", 1),)
+_HLBD_S2 = (("HLBD_Full_V2.json", 1), ("HLBD_Commonsense_Reverse.txt", 15))
+_HLBD_S3 = _HLBD_S2 + (("HLBD_Hardcore_Full_V2.json", 3),)
+_HLBD_S4 = _HLBD_S3 + (("HLBD_FreqShift.txt", 6), ("HLBD_Association.txt", 10))
+
+# S2~S4 的知识 + 语言流: 不用 C4 (英文网页), 中英文维基交替
+_KNOWLEDGE_FLAGS = dict(
+    no_c4=True, use_zh_knowledge=True, use_wiki=True, wiki_langs=["zh", "en"],
+    wiki_mode="interleaved", use_smollm=True, use_finemath=True,
+)
+
+
+def _knowledge_weights(hlbd):
+    """S2 的知识/语言比例按 (1 - hlbd) 等比缩放, 再加上 HLBD 权重 (采样时会整体归一化)"""
+    base = dict(weight_baike=0.30, weight_zh_cosmopedia=0.12, weight_wiki=0.10,
+                weight_smollm=0.12, weight_mc4=0.06, weight_fineweb=0.06,
+                weight_finemath=0.04)                       # 合计 0.80
+    k = (1.0 - hlbd) / 0.80
+    w = {n: round(v * k, 4) for n, v in base.items()}
+    w["weight_hlbd"] = hlbd
+    return w
+
+
+STAGE_PRESETS = {
+    # S1 语言底座: cook2 的配置 (从零, 默认 C4/mC4/FineWeb + HLBD_Full_V2)
+    "1": dict(max_steps=100000, lr=6e-4, hlbd_path=_HLBD_S1,
+              weight_c4=0.35, weight_mc4=0.20, weight_fineweb=0.25, weight_hlbd=0.10),
+    # S2 双向知识注入: 常识反训练 (带 "反序:") 和知识源同时出现; 百科流不做机械反序 (实验无增益)
+    "2": dict(max_steps=60000, lr=3e-4, hlbd_path=_HLBD_S2, resume_weights_only=True,
+              baike_reverse_prob=0.0, **_KNOWLEDGE_FLAGS, **_knowledge_weights(0.20)),
+    # S3 结构映射: 加 Hardcore, 知识流 0.70 回放
+    "3": dict(max_steps=30000, lr=2e-4, hlbd_path=_HLBD_S3, resume_weights_only=True,
+              **_KNOWLEDGE_FLAGS, **_knowledge_weights(0.30)),
+    # S4 思维训练: 加频移 / 联想; HLBD 占比 0.45 ≈ rev8 的 0.58 / 1.30, 已有文件每行曝光量与 rev8 一致
+    "4": dict(max_steps=30000, lr=1e-4, hlbd_path=_HLBD_S4, resume_weights_only=True,
+              **_KNOWLEDGE_FLAGS, **_knowledge_weights(0.45)),
+    # S5 对话对齐: SFT 模式只用 --sft-data, 只对助手回答计算 loss
+    "5": dict(max_steps=6000, lr=1e-4, resume_weights_only=True),
+    # 数学推理强化 (原 --stage 2)
+    "math": dict(use_arxiv=True, use_finemath=True, finemath_config="finemath-4plus",
+                 use_cosmopedia=True, cosmopedia_subset="auto_math_text", use_code=True,
+                 weight_c4=0.10, weight_mc4=0.08, weight_fineweb=0.10, weight_code=0.12,
+                 weight_arxiv=0.15, weight_finemath=0.10, weight_cosmopedia=0.05),
+}
+
+
+def apply_stage_preset(args):
+    """把 STAGE_PRESETS[args.stage] 写进 args; 命令行显式给出的参数 (args._explicit) 保持不动。
+    返回实际应用的 "名字=值" 列表, 用于日志。"""
+    explicit = getattr(args, "_explicit", set())
+    applied = []
+    for name, val in STAGE_PRESETS[args.stage].items():
+        if name in explicit:
+            continue
+        if name == "hlbd_path":
+            missing = [f for f, _ in val if not (_REPO_DATA / f).exists()]
+            if missing:
+                raise FileNotFoundError(
+                    f"--stage {args.stage} 需要的 HLBD 文件不存在: {missing} (目录 {_REPO_DATA})")
+            applied.append("hlbd_path=" + "+".join(f + (f"*{n}" if n > 1 else "") for f, n in val))
+            val = ",".join(str(_REPO_DATA / f) + (f"*{n}" if n > 1 else "") for f, n in val)
+        else:
+            applied.append(f"{name}={val}")
+        setattr(args, name, val)
+    return applied
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="APT 速食预训练 (QuickCook): C4 + Chinese-C4 + FineWeb + HLBD 混合预训练",
@@ -4196,15 +4269,18 @@ def parse_args():
     parser.add_argument("--gradient-checkpointing", action="store_true",
                         help="启用梯度检查点 (省显存)")
 
-    # --- 训练阶段速记 (--stage 会自动覆盖数据源开关和权重默认值) ---
-    # Stage 1: 通用多语言预训练底噪 (C4/FineWeb/mC4 主导, 少量数学/代码)
-    # Stage 2: 数学/推理强化 (proof-pile-2 + finemath-4plus + cosmopedia 主导)
+    # --- 训练阶段速记 (主线 S1~S5, 见 docs/APT_TRAINING_STAGES.md) ---
+    # --stage 给出数据源、权重、HLBD 文件、步数、学习率的推荐值; 命令行显式给出的参数优先, 不会被覆盖。
     parser.add_argument(
-        "--stage", type=int, default=None, choices=[1, 2],
-        help="训练阶段速记 (1=通用预训练底噪, 2=数学推理强化). "
-             "选择 Stage 2 时自动启用 --use-arxiv --use-finemath --use-cosmopedia "
-             "--use-code 并调整权重为推荐的 Stage 2 比例. "
-             "可配合其他权重参数手动微调.",
+        "--stage", type=str, default=None, choices=sorted(STAGE_PRESETS),
+        help="训练阶段速记: "
+             "1=语言底座 (从零, Web 混合 + HLBD_Full_V2); "
+             "2=双向知识注入 (百科/维基/教科书 + 常识反训练); "
+             "3=结构映射 (HLBD Full + Hardcore, 知识回放); "
+             "4=思维训练 (频移 + 联想, 曝光量与 rev8 对齐); "
+             "5=对话对齐 (SFT, 需 --sft-data); "
+             "math=数学推理强化 (proof-pile-2 / finemath / cosmopedia / code, 原 --stage 2). "
+             "2~5 需要 --resume 指向上一阶段的检查点, 并自动启用 --resume-weights-only",
     )
 
     # --- 缓存 & 杂项 ---
@@ -4332,7 +4408,16 @@ def parse_args():
     parser.add_argument("--local_rank", type=int, default=-1,
                         help="(DeepSpeed 自动注入)")
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    # 记录命令行里显式给出的参数, --stage 预设不覆盖它们
+    argv_opts = {a.split("=", 1)[0] for a in sys.argv[1:] if a.startswith("--")}
+    args._explicit = {act.dest for act in parser._actions
+                      if any(o in argv_opts for o in act.option_strings)}
+    if args.stage in ("2", "3", "4", "5") and not args.resume:
+        parser.error(f"--stage {args.stage} 需要 --resume 指向上一阶段的检查点")
+    if args.stage == "5" and not args.sft_data:
+        parser.error("--stage 5 (对话对齐) 需要 --sft-data")
+    return args
 
 
 def main():
@@ -4379,28 +4464,10 @@ def main():
     else:
         logger.info(f"[HW] profile=default ({_hw['gpu_name']}, {_hw['vram_gb']:.0f}GB)")
 
-    # --- --stage 速记: 自动覆盖数据源开关和权重为推荐配置 ---
-    if args.stage == 2:
-        # Stage 2: 数学/推理强化
-        # 启用 proof-pile-2 arXiv、FineMath-4plus、Cosmopedia(auto_math_text)、Code
-        args.use_arxiv = True
-        args.use_finemath = True
-        args.finemath_config = "finemath-4plus"
-        args.use_cosmopedia = True
-        args.cosmopedia_subset = "auto_math_text"
-        args.use_code = True
-        # 推荐 Stage 2 权重（代码↑, 数学↑, 通用Web↓）
-        args.weight_c4     = 0.10
-        args.weight_mc4    = 0.08
-        args.weight_fineweb = 0.10
-        args.weight_code   = 0.12
-        args.weight_arxiv  = 0.15
-        args.weight_finemath = 0.10
-        args.weight_cosmopedia = 0.05
-        # bookcorpus / wiki / prolong 保持原默认（用户可另行启用）
-    elif args.stage == 1:
-        # Stage 1: 通用预训练底噪（默认行为，无需覆盖）
-        pass
+    # --- --stage 速记: 按预设填入数据源开关、权重、HLBD 文件和超参 (显式参数优先) ---
+    if args.stage:
+        _applied = apply_stage_preset(args)
+        print(f"[stage {args.stage}] 预设: " + ", ".join(_applied), flush=True)
 
     # --- 缓存目录 (在任何 HF import 之前设置) ---
     setup_cache_dir(args.cache_dir)
