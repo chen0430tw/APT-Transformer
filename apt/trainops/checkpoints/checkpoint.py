@@ -34,6 +34,44 @@ def save_model(model, tokenizer, path, config=None):
         with open(os.path.join(path, "config.json"), 'w') as f:
             json.dump(config_dict, f, indent=2)
 
+# torch.compile 包装后的模块参数名带 "_orig_mod.", DDP 包装后带 "module."; 保存时没解包的检查点要去掉
+_WRAPPER_PREFIXES = ("_orig_mod.", "module.")
+
+
+def strip_wrapper_prefixes(state_dict):
+    """去掉 state_dict 键名开头的 torch.compile / DDP 包装前缀 (可多层嵌套, 如 module._orig_mod.)"""
+    out = {}
+    for k, v in state_dict.items():
+        changed = True
+        while changed:
+            changed = False
+            for pre in _WRAPPER_PREFIXES:
+                if k.startswith(pre):
+                    k = k[len(pre):]
+                    changed = True
+        out[k] = v
+    return out
+
+
+def find_quickcook_tokenizer(checkpoint_path):
+    """
+    找 QuickCook 检查点配套的分词器: 同目录 tokenizer.json 优先, 其次唯一的 tokenizer*.json。
+    找不到或有多个候选时抛 FileNotFoundError。
+    """
+    import glob
+    d = os.path.dirname(os.path.abspath(checkpoint_path))
+    exact = os.path.join(d, "tokenizer.json")
+    if os.path.isfile(exact):
+        return exact
+    cands = sorted(glob.glob(os.path.join(d, "tokenizer*.json")))
+    if len(cands) == 1:
+        return cands[0]
+    raise FileNotFoundError(
+        f"在检查点目录 {d} 里找不到唯一的分词器 (tokenizer.json / tokenizer*.json, 找到 {len(cands)} 个: "
+        f"{[os.path.basename(c) for c in cands]})"
+    )
+
+
 def _detect_checkpoint_format(checkpoint):
     """
     检测 checkpoint 格式。
@@ -161,7 +199,7 @@ def _load_directory_checkpoint(path, device):
 
     # 加载模型权重（兼容旧版本 checkpoint）
     model_path = os.path.join(path, "model.pt")
-    checkpoint_state_dict = torch.load(model_path, map_location=device)
+    checkpoint_state_dict = strip_wrapper_prefixes(torch.load(model_path, map_location=device))
 
     # 尝试严格加载，如果失败则使用兼容模式
     try:
@@ -340,7 +378,7 @@ def _load_quickcook_checkpoint(checkpoint, path, device):
     )
 
     # 加载权重
-    model.load_state_dict(checkpoint["model_state_dict"])
+    model.load_state_dict(strip_wrapper_prefixes(checkpoint["model_state_dict"]))
     model = model.to(device)
 
     logger.info(
@@ -348,10 +386,9 @@ def _load_quickcook_checkpoint(checkpoint, path, device):
         f"d_model={d_model}, layers={num_layers}, step={checkpoint.get('global_step', '?')}"
     )
 
-    # 加载分词器: tokenizer.json 在同目录下
+    # 加载分词器: 同目录 tokenizer.json, 或唯一的 tokenizer*.json (如 tokenizer_65536.json)
     tokenizer = None
-    checkpoint_dir = os.path.dirname(os.path.abspath(path))
-    tok_path = os.path.join(checkpoint_dir, "tokenizer.json")
+    tok_path = find_quickcook_tokenizer(path)
 
     if os.path.exists(tok_path):
         # 使用 tokenizers 库 (HuggingFace) 加载 BPE tokenizer
@@ -363,10 +400,18 @@ def _load_quickcook_checkpoint(checkpoint, path, device):
                 def __init__(self, backend: "HFTokenizer"):
                     self.backend = backend
                     self.vocab_size = backend.get_vocab_size()
-                    self.pad_token_id = 0
-                    self.eos_token_id = backend.token_to_id("</s>") if backend.token_to_id("</s>") is not None else 0
-                    self.bos_token_id = backend.token_to_id("<s>") if backend.token_to_id("<s>") is not None else 0
-                    self.unk_token_id = backend.token_to_id("<unk>") if backend.token_to_id("<unk>") is not None else 0
+                    # QuickCook 分词器: <pad>=0 <unk>=1 <bos>=2 <eos>=3; 兼容 </s> <s> 命名
+                    self.pad_token_id = self._special(("<pad>",), 0)
+                    self.eos_token_id = self._special(("<eos>", "</s>"), 0)
+                    self.bos_token_id = self._special(("<bos>", "<s>"), 0)
+                    self.unk_token_id = self._special(("<unk>",), 0)
+
+                def _special(self, names, default):
+                    for n in names:
+                        i = self.backend.token_to_id(n)
+                        if i is not None:
+                            return i
+                    return default
 
                 @property
                 def all_special_ids(self):
@@ -411,8 +456,7 @@ def _load_quickcook_checkpoint(checkpoint, path, device):
 
     if tokenizer is None:
         raise RuntimeError(
-            f"无法加载 QuickCook 分词器: {tok_path}\n"
-            "请确保 tokenizers 库已安装: pip install tokenizers"
+            f"无法加载 QuickCook 分词器 {tok_path}: tokenizers 库不可用, 请 pip install tokenizers"
         )
 
     return model, tokenizer, model_config
@@ -501,7 +545,7 @@ def _load_single_file_checkpoint_from_dict(checkpoint, path, device):
         vocab_size=checkpoint['tokenizer_vocab_size']
     )
 
-    checkpoint_state_dict = checkpoint['model_state_dict']
+    checkpoint_state_dict = strip_wrapper_prefixes(checkpoint['model_state_dict'])
 
     # 2025-12 旧版 HLBD checkpoint 的注意力/FFN 键布局 (q_proj/k_proj/v_proj/sr_conv*/linear1/linear2) 与当前架构不同,
     # 兼容模式只能加载约 1/3 的权重, 其余随机初始化, 模型输出为空或乱码。必须先转换。
@@ -823,7 +867,7 @@ class CheckpointManager:
         checkpoint = torch.load(checkpoint_path, map_location=model.device)
         
         # 加载模型状态
-        model.load_state_dict(checkpoint['model_state_dict'])
+        model.load_state_dict(strip_wrapper_prefixes(checkpoint['model_state_dict']))
         
         # 可选地加载优化器状态
         if optimizer and 'optimizer_state_dict' in checkpoint:

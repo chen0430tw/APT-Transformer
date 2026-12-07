@@ -68,16 +68,11 @@ def find_tokenizer(checkpoint_path: str, tokenizer_path: Optional[str] = None) -
         if not os.path.isfile(tokenizer_path):
             raise FileNotFoundError(f"分词器不存在: {tokenizer_path}")
         return tokenizer_path
-    d = os.path.dirname(os.path.abspath(checkpoint_path))
-    exact = os.path.join(d, "tokenizer.json")
-    if os.path.isfile(exact):
-        return exact
-    cands = sorted(glob.glob(os.path.join(d, "tokenizer*.json")))
-    if len(cands) == 1:
-        return cands[0]
-    raise FileNotFoundError(
-        f"在检查点目录 {d} 里找不到唯一的分词器 (tokenizer.json / tokenizer*.json, 找到 {len(cands)} 个), "
-        "请用 tokenizer_path / --tokenizer-path 指定")
+    from apt.trainops.checkpoints.checkpoint import find_quickcook_tokenizer
+    try:
+        return find_quickcook_tokenizer(checkpoint_path)
+    except FileNotFoundError as e:
+        raise FileNotFoundError(f"{e}; 请用 tokenizer_path / --tokenizer-path 指定") from e
 
 
 def split_data_spec(spec: str) -> Tuple[Optional[str], Optional[str]]:
