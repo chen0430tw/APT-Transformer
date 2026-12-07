@@ -1346,6 +1346,37 @@ class APTDecoderLayer(nn.Module):
         return tgt
 
 
+def _ban_repeated_ngrams(next_token_logits, generated_ids, n):
+    """禁止生成部分里出现重复的 n-gram (就地把对应 token 的 logit 设为 -inf)。
+
+    只看本次生成的 token, 不看 prompt: 对话里 prompt 带着模板和上一轮回答, 题目里的名字也要能照抄。
+    若生成部分末尾的 n-1 个 token 之前出现过, 那次后面跟的 token 这一步就不能再选。n=1 即禁止任何 token 再出现。
+    """
+    if n <= 0:
+        return
+    for i in range(generated_ids.size(0)):
+        gen = generated_ids[i].tolist()
+        if len(gen) < n:
+            continue
+        prefix = gen[len(gen) - n + 1:] if n > 1 else []
+        banned = {gen[j + n - 1] for j in range(len(gen) - n + 1) if gen[j:j + n - 1] == prefix}
+        if banned:
+            next_token_logits[i, list(banned)] = -float("inf")
+
+
+def _apply_frequency_penalty(next_token_logits, generated_ids, alpha):
+    """按出现次数惩罚: logit 减去 alpha × 该 token 在本次生成部分里已出现的次数 (不看 prompt)。
+
+    repetition_penalty 不管出现几次都只压一次, 挡不住 "序列序列序列…" 这种短周期循环;
+    n-gram 禁止只禁完全相同的 n-gram, 模型每次换一个后继词就能绕过。次数越多压得越狠, 才能把它拉出来。
+    """
+    if alpha <= 0 or generated_ids.size(1) == 0:
+        return
+    counts = torch.zeros_like(next_token_logits)
+    counts.scatter_add_(1, generated_ids, torch.ones_like(generated_ids, dtype=counts.dtype))
+    next_token_logits -= alpha * counts
+
+
 class APTModelConfiguration:
     """APT模型配置类（集成左旋平滑 + MoE）"""
     def __init__(
@@ -2000,6 +2031,8 @@ class APTModel(nn.Module):
         num_beams=1,
         eos_token_id=None,
         pad_token_id=None,
+        no_repeat_ngram_size=0,
+        frequency_penalty=0.0,
     ):
         """生成路由器：decoder_only=True 走 LM 路径，否则走 seq2seq 路径。"""
         if getattr(self, "decoder_only", True):
@@ -2013,6 +2046,8 @@ class APTModel(nn.Module):
                 do_sample=do_sample,
                 eos_token_id=eos_token_id,
                 pad_token_id=pad_token_id,
+                no_repeat_ngram_size=no_repeat_ngram_size,
+                frequency_penalty=frequency_penalty,
             )
         return self.generate_seq2seq(
             input_ids=input_ids,
@@ -2025,6 +2060,8 @@ class APTModel(nn.Module):
             num_beams=num_beams,
             eos_token_id=eos_token_id,
             pad_token_id=pad_token_id,
+            no_repeat_ngram_size=no_repeat_ngram_size,
+            frequency_penalty=frequency_penalty,
         )
 
     @torch.no_grad()
@@ -2039,6 +2076,8 @@ class APTModel(nn.Module):
         do_sample: bool = True,
         eos_token_id: Optional[int] = None,
         pad_token_id: Optional[int] = None,
+        no_repeat_ngram_size: int = 0,
+        frequency_penalty: float = 0.0,
     ) -> torch.Tensor:
         """
         Decoder-only (GPT) 自回归生成。
@@ -2046,6 +2085,8 @@ class APTModel(nn.Module):
         参数:
             input_ids: (B, S) — prompt token ids
             max_new_tokens: 最多额外生成的 token 数量
+            no_repeat_ngram_size: >0 时禁止生成部分里重复出现同一个 n-gram (不看 prompt); 0 = 关闭
+            frequency_penalty: >0 时 logit 减去 frequency_penalty × 该 token 在生成部分里的出现次数; 0 = 关闭
             其余参数同 generate()
 
         返回:
@@ -2085,6 +2126,9 @@ class APTModel(nn.Module):
                                 next_token_logits[i, tid] /= repetition_penalty
                             else:
                                 next_token_logits[i, tid] *= repetition_penalty
+
+                _apply_frequency_penalty(next_token_logits, generated_ids, frequency_penalty)
+                _ban_repeated_ngrams(next_token_logits, generated_ids, no_repeat_ngram_size)
 
                 # 温度
                 next_token_logits = next_token_logits / max(float(temperature), 1e-5)
@@ -2138,6 +2182,8 @@ class APTModel(nn.Module):
         num_beams=1,
         eos_token_id=None,
         pad_token_id=None,
+        no_repeat_ngram_size=0,
+        frequency_penalty=0.0,
     ):
         """
         ⭐ 修复后的文本生成方法 (Encoder-Decoder 逻辑修正版)
@@ -2229,6 +2275,9 @@ class APTModel(nn.Module):
                                     next_token_logits[i, token_id] /= repetition_penalty
                                 else:
                                     next_token_logits[i, token_id] *= repetition_penalty
+
+                    _apply_frequency_penalty(next_token_logits, generated_ids, frequency_penalty)
+                    _ban_repeated_ngrams(next_token_logits, generated_ids, no_repeat_ngram_size)
 
                     # 温度调节
                     temperature = max(float(temperature), 1e-5)
