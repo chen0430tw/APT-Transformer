@@ -781,6 +781,10 @@ class AutopoieticAttention(nn.Module):
         self.use_rope = bool(use_rope)
         self.dropout_layer = nn.Dropout(self.dropout)
 
+        # 协变反思用: 置 True 时把自生成分支的输出 (out_proj 之前) 留在 _cov_auto, 供一阶重要度计算
+        self._cov_capture = False
+        self._cov_auto = None
+
     def _apply_rope(self, x: torch.Tensor) -> torch.Tensor:
         """对 [B,H,T,D] 的 q 或 k 施加旋转位置编码 (Standard RoPE)。"""
         B, H, T, D = x.size()
@@ -917,7 +921,10 @@ class AutopoieticAttention(nn.Module):
             g = g.view(b, self.num_heads, 1, 1)
             delta = self._shape(self.auto_v(self.auto_u(query)))  # (B,H,T,D)
             # 温度 τ 与 alpha 控制扰动强度
-            out = out + self.alpha * torch.tanh(self.tau) * self._merge(delta * g)
+            auto = self.alpha * torch.tanh(self.tau) * self._merge(delta * g)
+            if getattr(self, "_cov_capture", False):
+                self._cov_auto = auto
+            out = out + auto
 
         out = self.out_proj(out)
 
@@ -1716,15 +1723,31 @@ class APTModel(nn.Module):
             else:
                 key_padding_mask = (attention_mask == 0)
 
-        for layer in self.decoder_layers:
-            x = layer(
-                tgt=x,
-                memory=None,
-                tgt_mask=causal_mask,
-                tgt_key_padding_mask=key_padding_mask,
-                memory_mask=None,
-                memory_key_padding_mask=None,
-            )
+        links = getattr(self, "covariant_links", None)
+        if links is None:
+            for layer in self.decoder_layers:
+                x = layer(
+                    tgt=x,
+                    memory=None,
+                    tgt_mask=causal_mask,
+                    tgt_key_padding_mask=key_padding_mask,
+                    memory_mask=None,
+                    memory_key_padding_mask=None,
+                )
+        else:
+            # 协变的层间连接 (apt/model/layers/covariance.py): 第 i 层输入 = Σ_j c[i,j]·h_j
+            c = links.effective()
+            hs = [x]
+            for i, layer in enumerate(self.decoder_layers):
+                hs.append(layer(
+                    tgt=links.mix(i, hs, c),
+                    memory=None,
+                    tgt_mask=causal_mask,
+                    tgt_key_padding_mask=key_padding_mask,
+                    memory_mask=None,
+                    memory_key_padding_mask=None,
+                ))
+            x = links.mix(len(self.decoder_layers), hs, c)
 
         x = self.decoder_norm(x)
         logits = self.output_projection(x)

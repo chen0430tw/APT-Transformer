@@ -2906,8 +2906,12 @@ class QuickCookTrainer:
         tensorearch_trace: bool = False,
         tensorearch_val_batches: int = 8,
         tensorearch_val_interval: int = 0,
+        # 协变 (apt/model/layers/covariance.py): None = 关闭
+        covariance_config=None,
     ):
         self.model = model
+        self.covariance_config = covariance_config
+        self.covariance = None
         self.tokenizer = tokenizer
         self.train_dataset = train_dataset
         self.output_dir = output_dir
@@ -2979,10 +2983,13 @@ class QuickCookTrainer:
             prefetch_factor=self._dataloader_prefetch_factor if self._dataloader_num_workers > 0 else None,
         )
 
+    # 不做 weight decay 的参数名片段; 协变的连接系数初值为 1 (恒等), 不应被衰减向 0
+    _NO_DECAY = ["bias", "LayerNorm.weight", "layer_norm.weight", "covariant_links"]
+
     def _create_optimizer_and_scheduler(self, total_steps: int):
         """创建优化器和学习率调度器"""
         # 分组: bias 和 LayerNorm 不做 weight decay
-        no_decay = ["bias", "LayerNorm.weight", "layer_norm.weight"]
+        no_decay = self._NO_DECAY
         base_model = self.model.module if hasattr(self.model, "module") else self.model
 
         param_groups = [
@@ -3166,6 +3173,22 @@ class QuickCookTrainer:
         # 标准训练路径 (DDP / FSDP / 单机)
         optimizer, scheduler = self._create_optimizer_and_scheduler(total_steps)
         self._restore_train_state(optimizer, scheduler)
+
+        if self.covariance_config is not None:
+            from apt.model.layers.covariance import CovarianceController, get_structure
+            _base = self.model.module if hasattr(self.model, "module") else self.model
+            _base = getattr(_base, "_orig_mod", _base)
+
+            def _on_structure(spec):
+                self.model_config["covariance_structure"] = spec
+
+            self.covariance = CovarianceController(
+                _base, self.covariance_config, self.output_dir,
+                group_for=lambda n: 1 if any(nd in n for nd in self._NO_DECAY) else 0,
+                device=self.device, logger=logger, on_structure_change=_on_structure,
+            )
+            self.model_config["covariance_structure"] = get_structure(_base)
+            logger.info(f"[协变] 已启用: {self.covariance_config}")
 
         # LECaC Alpha Warmup调度器 (v2.0)
         alpha_scheduler = None
@@ -3412,6 +3435,10 @@ class QuickCookTrainer:
                         except Exception:
                             pass
                         continue
+                    # 协变的探针批次: 训练流开头的若干批, 只用于反思 / 复评, 不参与训练
+                    if self.covariance is not None and self.covariance.want_probe():
+                        self.covariance.add_probe(batch)
+                        continue
                     # 移到设备
                     input_ids = batch["input_ids"].to(self.device)
                     labels = batch["labels"].to(self.device)
@@ -3485,6 +3512,10 @@ class QuickCookTrainer:
                         self.global_step += 1
                         step_in_accum = 0
                         self.slice_profiler.finish_step()
+
+                        # 协变: 反思 → 协变 → 复评 (结构改动后同步优化器的参数集合)
+                        if self.covariance is not None:
+                            self.covariance.on_step(self.global_step, optimizer)
 
                         # VA100 信号采集 (每步记录 loss 和显存)
                         if self._va100_signal is not None:
@@ -3872,6 +3903,12 @@ class QuickCookTrainer:
         # logits: [B, T, V], labels: [B, T]
         loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
         loss = loss_fn(logits.view(-1, logits.size(-1)), labels.view(-1))
+        # APT 的 MoE FFN (包括协变拆出的专家) 的路由辅助损失 (负载均衡 + z-loss, 已乘 moe_aux_weight);
+        # 全 dense 时 last_aux_loss 是不带梯度的 0, 不加
+        if arch in ("apt", "apt-lite"):
+            aux = getattr(base_model, "last_aux_loss", None)
+            if isinstance(aux, torch.Tensor) and aux.requires_grad:
+                loss = loss + aux.to(loss.dtype)
         return {"loss": loss, "logits": logits}
 
     def _forward_engine(self, engine, input_ids, labels):
@@ -4312,6 +4349,18 @@ def parse_args():
     parser.add_argument("--save-optimizer-state", action="store_true",
                         help="checkpoint 中保存 optimizer state (Adam=2x模型体积). "
                              "需要精确断点续训时启用，默认关闭")
+    cov = parser.add_argument_group("协变 (反思驱动的可重组模块化, apt/model/layers/covariance.py; 仅 APT 单卡)")
+    cov.add_argument("--covariance", action="store_true",
+                     help="启用协变: 定期在探针批次上反思, 调整层间连接 / 拆分合并 FFN 专家 / 关闭无用的自生成分支, 并复评回退")
+    cov.add_argument("--cov-interval", type=int, default=1000, help="每多少步反思一次")
+    cov.add_argument("--cov-warmup", type=int, default=1000, help="前多少步只反思不改结构")
+    cov.add_argument("--cov-probe-batches", type=int, default=4, help="探针批次数 (从数据流开头取出, 不参与训练)")
+    cov.add_argument("--cov-review-steps", type=int, default=1000, help="结构改动后多少步做延迟复评")
+    cov.add_argument("--cov-max-experts", type=int, default=8, help="单层专家上限")
+    cov.add_argument("--cov-max-total-experts", type=int, default=16, help="全模型专家总数上限 (dense 层按 1 计)")
+    cov.add_argument("--cov-cost-coef", type=float, default=0.02,
+                     help="增加计算量的改动每 +100%% 计算量要求的额外损失下降 (nats)")
+    cov.add_argument("--cov-no-upcycle", action="store_true", help="不把 dense FFN 拆成专家")
     parser.add_argument("--resume-weights-only", action="store_true",
                         help="--resume 时只加载模型权重，优化器 / 学习率调度 / 步数全部从头开始 "
                              "(用于换数据的下一阶段课程训练)。默认: 断点续训，恢复步数与学习率调度，"
@@ -4644,6 +4693,28 @@ def main():
                 f"  可能原因: checkpoint 来自不同版本或不同训练脚本"
             )
 
+    # --- 协变结构: 检查点里记录了协变改造后的结构时先照着改, 否则权重形状对不上 ---
+    _cov_spec = (_resume_ckpt.get("model_config") or {}).get("covariance_structure") if _resume_ckpt else None
+    _cov_links_new = False   # 本次新加的层间连接参数, 检查点里的 optimizer state 对不上
+    if _cov_spec or args.covariance:
+        if args.model_arch != "apt":
+            raise ValueError("协变目前只支持 --model-arch apt")
+        if args.use_virtual_blackwell or args.use_lecac:
+            raise ValueError("协变不能与 --use-virtual-blackwell / --use-lecac 同时使用 (它们会替换 nn.Linear)")
+        from apt.model.layers.covariance import apply_structure, enable_links
+        if _cov_spec:
+            apply_structure(model, _cov_spec)
+            if rank == 0:
+                logger.info(f"[协变] 已按检查点恢复结构: {_cov_spec}")
+                if _cov_spec.get("pending"):
+                    logger.warning(f"[协变] 检查点保存时改动 {_cov_spec['pending']} 还在观察期, 没有复评; "
+                                   f"旧模块不在检查点里, 续训沿用改动后的结构")
+        if args.covariance:
+            _cov_links_new = not (_cov_spec and _cov_spec.get("links") is not None)
+            if world_size > 1:
+                raise ValueError("协变会在训练中改变模型结构, 目前只支持单卡 (--no-distributed)")
+            enable_links(model)
+
     total_params = sum(p.numel() for p in model.parameters())
     if rank == 0:
         logger.info(f"模型参数量: {total_params:,}")
@@ -4776,6 +4847,11 @@ def main():
                 "scheduler_state_dict": _resume_ckpt.get("scheduler_state_dict"),
                 "optimizer_state_dict": _resume_ckpt.get("optimizer_state_dict"),
             }
+            if _cov_links_new and _resume_train_state["optimizer_state_dict"] is not None:
+                _resume_train_state["optimizer_state_dict"] = None
+                if rank == 0:
+                    logger.warning("[协变] 本次新增了层间连接参数, 检查点的 optimizer state 与参数列表对不上, "
+                                   "AdamW 动量从零开始 (步数 / 学习率调度照常恢复)")
         _resume_ckpt = None  # 释放内存
 
     # --- Virtual VRAM: 激活值 offload 配置 (不修改模型, 训练时用 context) ---
@@ -4942,6 +5018,22 @@ def main():
     _dl_num_workers = 4 if _hw["profile"] == "blackwell" else args.dataloader_num_workers
     _dl_prefetch = 4 if _hw["profile"] == "blackwell" else (2 if _dl_num_workers > 0 else None)
 
+    _cov_config = None
+    if args.covariance:
+        from apt.model.layers.covariance import CovarianceConfig
+        _cov_config = CovarianceConfig(
+            interval=args.cov_interval, warmup_steps=args.cov_warmup,
+            probe_batches=args.cov_probe_batches, review_steps=args.cov_review_steps,
+            max_experts=args.cov_max_experts, max_total_experts=args.cov_max_total_experts,
+            cost_coef=args.cov_cost_coef, upcycle=not args.cov_no_upcycle, seed=args.seed,
+        )
+        # 结构改动会让 torch.compile 重新编译; 放宽缓存上限, 避免改动几次后退回 eager
+        try:
+            import torch._dynamo as _dynamo   # 不能写 import torch._dynamo: 会让 main() 里的 torch 变成局部变量
+            _dynamo.config.cache_size_limit = max(_dynamo.config.cache_size_limit, 64)
+        except Exception:
+            pass
+
     # --- 训练 ---
     trainer = QuickCookTrainer(
         model=model,
@@ -4977,7 +5069,9 @@ def main():
             "num_heads": args.num_heads,
             "num_layers": args.num_layers,
             "max_seq_len": args.max_seq_len,
+            **({"covariance_structure": _cov_spec} if _cov_spec else {}),
         },
+        covariance_config=_cov_config,
         # LECaC Alpha Warmup (v2.0)
         lecac_alpha_warmup=args.lecac_alpha_warmup,
         lecac_warmup_steps=args.lecac_warmup_steps,
