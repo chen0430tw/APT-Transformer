@@ -170,6 +170,31 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft      --res
 
 `--stage math` 是旧的数学推理强化配置 (proof-pile-2 / finemath-4plus / auto_math_text / 代码), 不在主线上。
 
+### 本地纯文本继续预训练: `--text-path`
+
+把书稿、语料等本地纯文本直接当预训练数据，不用先转成 SFT 对话。
+
+```bash
+# 只用一本书, 从 b430 接着做继续预训练 (关掉 HF 数据源, 不给 --hlbd-path)
+python -m apt.trainops.scripts.pretrain_quickcook $COMMON --resume apt_b430_1e4_step6000.pt --resume-weights-only \
+  --text-path 430理论.md --no-c4 --no-mc4 --no-fineweb --lr 5e-5 --max-steps 3000 --output-dir cpt430
+# 和其他数据源混合: 书 ×4 + 一个目录下的全部 .txt/.md, 占 30%
+  --text-path book.md*4,corpus/ --weight-text 0.3
+```
+
+- **`--text-path`**：逗号分隔的文件、目录或通配符，`*N` 表示上采样 N 倍。
+  - 目录会递归收集 `.txt/.md/.markdown/.text/.rst/.tex`。
+  - 显式写出的文件不限扩展名。
+  - 文件不存在、为空或不是 UTF-8 时直接报错。
+- **切文档**：先按空行分段，再把连续段落合并成约 `--text-doc-chars`（默认 6000）字符的一篇文档，文档不跨文件。每篇文档内部连续切成 `max_seq_len` 的训练块。
+- **读取**：文件逐行流式读取，大文件不会整个读进内存。读完一遍从头循环。文档按序号轮流分给各 rank 和 DataLoader worker。
+- **采样权重**：`--weight-text`，默认 0.5，和其他数据源的权重一起归一化。
+- **分词器**：训练新分词器时，本地文本也会加入分词器语料。
+- **验证**（2026-12-07，RTX 3070）：
+  - 《430理论》（3.13 MB，约 112 万 token）切成 254 篇文档、2296 个训练块。原文的非空白字符一个不少，99.98% 的 token 进入训练块；丢掉的是几篇文档末尾不足 32 token 的尾巴。
+  - 从 b430 起跑 300 步（batch 4，lr 5e-5，2 个 worker），每 50 步的平均 loss 从 2.82 降到约 2.5–2.8。
+  - 测试：`tests/test_text_source.py`。
+
 ## 5. 每个阶段统一跑的评估
 
 | 评估 | 脚本 (nano5) | 看什么 |

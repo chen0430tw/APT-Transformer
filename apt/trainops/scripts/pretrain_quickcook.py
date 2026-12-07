@@ -1325,6 +1325,100 @@ def load_sft_conversations(spec: str) -> List[List[Tuple[str, str]]]:
     return convs
 
 
+TEXT_FILE_EXTS = (".txt", ".md", ".markdown", ".text", ".rst", ".tex")
+
+
+def resolve_text_files(spec: str) -> List[Tuple[str, int]]:
+    """
+    解析 --text-path: 逗号分隔, 每项是文件 / 目录 / 通配符, 可带 "*N" 后缀表示重复 N 次 (上采样)。
+    目录递归收集 TEXT_FILE_EXTS 扩展名的文件 (按路径排序); 显式给出的文件不限扩展名。
+    任一项找不到文件、文件为空或不是 UTF-8 都会报错, 不静默跳过。
+    """
+    import glob as _glob
+    out: List[Tuple[str, int]] = []
+    for part in [p.strip() for p in spec.split(",") if p.strip()]:
+        path, repeat = part, 1
+        if "*" in part and part.rsplit("*", 1)[1].isdigit():
+            path, rep_s = part.rsplit("*", 1)
+            repeat = int(rep_s)
+            if repeat < 1:
+                raise ValueError(f"--text-path 重复次数必须 ≥1: {part}")
+        if os.path.isdir(path):
+            files = sorted(
+                os.path.join(r, f) for r, _, fs in os.walk(path) for f in fs
+                if os.path.splitext(f)[1].lower() in TEXT_FILE_EXTS
+            )
+            if not files:
+                raise FileNotFoundError(f"--text-path 目录下没有文本文件 ({', '.join(TEXT_FILE_EXTS)}): {path}")
+        elif os.path.isfile(path):
+            files = [path]
+        else:
+            files = sorted(f for f in _glob.glob(path, recursive=True) if os.path.isfile(f))
+            if not files:
+                raise FileNotFoundError(f"--text-path 找不到文件: {path}")
+        for f in files:
+            if os.path.getsize(f) == 0:
+                raise ValueError(f"--text-path 文件为空: {f}")
+            with open(f, "rb") as fb:
+                head = fb.read(1 << 16)
+            try:
+                head.decode("utf-8")
+            except UnicodeDecodeError as e:
+                # 可能只是 64KB 边界切断了一个多字节字符: 错误不在末尾 4 字节内才算非 UTF-8
+                if e.start < len(head) - 4:
+                    raise ValueError(f"--text-path 文件不是 UTF-8 编码: {f} ({e})") from e
+            out.append((f, repeat))
+    return out
+
+
+def iter_text_documents(files: List[Tuple[str, int]], doc_chars: int,
+                        shard_idx: int = 0, n_shards: int = 1) -> Iterator[str]:
+    """
+    把本地纯文本文件切成训练文档 (遍历一遍, 不循环)。
+
+    按空行分段, 连续的段落合并到约 doc_chars 个字符为一篇文档 (不跨文件): 长书被切成多篇连续长文本,
+    段落很短的文件也不会因为单段 <32 token 被丢弃。合并后超过 2×doc_chars 的文档 (超长单段) 按字符硬切。
+    文件逐行流式读取, 大文件不会整个读进内存。文档按序号轮流分给各分片 (rank × DataLoader worker)。
+    """
+    k = 0
+
+    def _emit(doc: str):
+        nonlocal k
+        for i in range(0, len(doc), doc_chars * 2):
+            if k % n_shards == shard_idx:
+                yield doc[i:i + doc_chars * 2]
+            k += 1
+
+    for path, repeat in files:
+        for _ in range(repeat):
+            buf: List[str] = []
+            para: List[str] = []
+            plen = n = 0
+            with open(path, "r", encoding="utf-8-sig", errors="strict") as f:
+                for line in f:
+                    if line.strip():
+                        para.append(line)
+                        plen += len(line)
+                        if plen < doc_chars * 2:
+                            continue
+                    # 空行 (段落结束) 或单段过长: 收段
+                    t = "".join(para).strip("\n")
+                    para.clear()
+                    plen = 0
+                    if t.strip():
+                        buf.append(t)
+                        n += len(t) + 2
+                    if n >= doc_chars:
+                        yield from _emit("\n\n".join(buf))
+                        buf.clear()
+                        n = 0
+                t = "".join(para).strip("\n")
+                if t.strip():
+                    buf.append(t)
+                if buf:
+                    yield from _emit("\n\n".join(buf))
+
+
 def load_hlbd_texts(spec: str, seed: Optional[int] = None,
                     dedup_repeats: bool = False) -> List[str]:
     """
@@ -1388,6 +1482,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
       - arXiv/数学: EleutherAI/proof-pile-2 (arXiv LaTeX 源 + 代数计算栈 + 数学网页, 55B tokens)
       - Code: codeparrot/github-code (115M 文件, 多语言代码)
       - HLBD: 本地分层语言启蒙数据集 (结构化课程数据)
+      - 本地纯文本: --text-path 指定的书稿 / 语料 (.txt .md 等), 循环遍历 (继续预训练用)
     """
 
     def __init__(
@@ -1398,6 +1493,9 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         weights: Optional[Dict[str, float]] = None,
         # 本地数据路径
         hlbd_path: Optional[str] = None,
+        # 本地纯文本 (书稿 / 语料 .txt .md 等, 继续预训练用): 逗号分隔的文件 / 目录 / 通配符, 可带 *N
+        text_path: Optional[str] = None,
+        text_doc_chars: int = 6000,
         # 本地数据集目录 (用于持续课程学习)
         datasets_dir: Optional[str] = None,
         # HuggingFace 数据集开关
@@ -1453,6 +1551,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             "chinese_c4": 0.20,
             "fineweb": 0.25,
             "hlbd": 0.10,
+            "text": 0.00,
             "bookcorpus": 0.00,
             "cosmopedia": 0.00,
             "prolong": 0.00,
@@ -1501,6 +1600,13 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                                                   "Java", "C", "C++", "Go", "Rust"]
         self.hlbd_path = hlbd_path
         self.datasets_dir = datasets_dir
+        self.text_doc_chars = int(text_doc_chars)
+        if self.text_doc_chars < 100:
+            raise ValueError(f"text_doc_chars 太小: {self.text_doc_chars}")
+        # 在主进程里就解析并校验文件 (路径写错时立刻报错, 而不是在 DataLoader worker 里才失败)
+        self.text_files = resolve_text_files(text_path) if text_path else []
+        for _f, _r in self.text_files:
+            logger.info(f"本地文本来源: {_f}  ({os.path.getsize(_f) / 1e6:.2f} MB) × {_r}")
 
         # 持续课程学习管理器
         self._curriculum = CurriculumManager(datasets_dir)
@@ -1995,6 +2101,31 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                     f"SmolLM-Corpus ({sub})",
                 )
 
+        # --- 本地纯文本 (循环遍历): 始终 interleaved; 读完一遍从头再来 ---
+        if self.text_files and self.weights.get("text", 0) > 0:
+            _files, _dc = self.text_files, self.text_doc_chars
+
+            def _text_stream():
+                epoch = 0
+                while True:
+                    got = False
+                    for doc in iter_text_documents(_files, _dc, shard_idx, n_shards):
+                        got = True
+                        yield {"text": doc}
+                    if not got:   # 文档数少于分片数: 本分片轮不到, 不能空转
+                        logger.warning(f"本地文本: 分片 {shard_idx}/{n_shards} 没有分到文档 "
+                                       f"(文档数少于 rank × worker 数, 可调小 --text-doc-chars)")
+                        return
+                    epoch += 1
+                    if shard_idx == 0:
+                        logger.info(f"本地文本已遍历 {epoch} 遍, 从头继续")
+
+            self._init_source(
+                "text", _text_stream, self.weights["text"],
+                interleaved_sources, interleaved_names, interleaved_weights,
+                f"本地文本 ({len(self.text_files)} 个文件)",
+            )
+
         # --- HLBD (本地, 循环采样): 始终 interleaved ---
         hlbd_texts = self._load_hlbd()
         # 各分片从 HLBD 列表的不同位置开始, 避免 worker 间打包出相同的块
@@ -2005,7 +2136,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             logger.info(f"HLBD 本地数据已加载: {len(hlbd_texts)} 样本")
 
         if not interleaved_names and not sequential_names:
-            raise RuntimeError("没有可用的数据源! 请检查网络连接或 HLBD 数据路径。")
+            raise RuntimeError("没有可用的数据源! 请检查网络连接、HLBD 数据路径或 --text-path / --weight-text。")
 
         # === 归一化 interleaved 权重 ===
         if interleaved_weights:
@@ -3945,6 +4076,7 @@ class QuickCookTrainer:
 
 def collect_tokenizer_corpus(
     hlbd_path: Optional[str] = None,
+    text_path: Optional[str] = None,
     sample_size: int = 100000,
     output_path: Optional[str] = None,
 ) -> List[str]:
@@ -4027,6 +4159,12 @@ def collect_tokenizer_corpus(
             logger.info(f"  HLBD 加载完成: {len(hlbd_texts)} 条")
         except Exception as e:
             logger.warning(f"HLBD 加载失败: {e}")
+
+    # 本地纯文本 (每个文件一遍, 约 2000 字一段, 与上面的截断长度一致)
+    if text_path:
+        n0 = len(texts)
+        texts.extend(iter_text_documents([(f, 1) for f, _ in resolve_text_files(text_path)], 2000))
+        logger.info(f"  本地文本加载完成: {len(texts) - n0} 段")
 
     logger.info(f"分词器语料总计: {len(texts)} 条")
 
@@ -4149,6 +4287,15 @@ def parse_args():
                         help="HLBD 数据集路径 (可选)。可逗号分隔多个文件, '*N' 后缀表示上采样 N 倍, "
                              "支持 Full 与 Hardcore 格式, 例: "
                              "data/HLBD_Full_V2.json,data/HLBD_Hardcore_Full_V2.json*4")
+    parser.add_argument("--text-path", type=str, default=None,
+                        help="本地纯文本数据 (继续预训练用, 如书稿 / 语料): 逗号分隔的文件、目录或通配符, "
+                             "'*N' 后缀表示上采样 N 倍; 目录会递归收集 .txt/.md/.markdown/.text/.rst/.tex。"
+                             "例: data/book.md*4,corpus/novels/ 。读完一遍从头循环, 按 --weight-text 与其他数据源混合")
+    parser.add_argument("--weight-text", type=float, default=0.50,
+                        help="本地纯文本采样权重 (默认 0.50, 需 --text-path; 关掉其他数据源时它就是唯一来源)")
+    parser.add_argument("--text-doc-chars", type=int, default=6000,
+                        help="本地纯文本按空行分段后合并成约多少字符一篇文档 (默认 6000); "
+                             "文档内连续切成 max_seq_len 的训练块")
     parser.add_argument("--datasets-dir", type=str, default=None,
                         help="数据集总目录 (放 curriculum.json 用于持续课程学习)")
     parser.add_argument("--no-c4", action="store_true", help="不使用 C4 (en)")
@@ -4618,6 +4765,7 @@ def main():
             else:
                 texts = collect_tokenizer_corpus(
                     hlbd_path=args.hlbd_path,
+                    text_path=args.text_path,
                     sample_size=args.tokenizer_sample_size,
                     output_path=corpus_path_gz,   # 直接保存为 .gz
                 )
@@ -4951,6 +5099,7 @@ def main():
         "chinese_c4": args.weight_mc4,
         "fineweb": args.weight_fineweb,
         "hlbd": args.weight_hlbd,
+        "text": args.weight_text if args.text_path else 0.0,
         "bookcorpus": args.weight_bookcorpus,
         "cosmopedia": args.weight_cosmopedia,
         "prolong": args.weight_prolong,
@@ -4983,6 +5132,8 @@ def main():
             max_seq_len=args.max_seq_len,
             weights=weights,
             hlbd_path=args.hlbd_path,
+            text_path=args.text_path,
+            text_doc_chars=args.text_doc_chars,
             datasets_dir=args.datasets_dir,
             use_c4=not args.no_c4,
             use_mc4_zh=not args.no_mc4,
