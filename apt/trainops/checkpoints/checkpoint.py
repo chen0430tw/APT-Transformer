@@ -360,22 +360,12 @@ def _load_quickcook_checkpoint(checkpoint, path, device):
 
     # 根据 model_config 创建模型
     arch = model_config["arch"]
-    vocab_size = model_config["vocab_size"]
     d_model = model_config["d_model"]
-    num_heads = model_config["num_heads"]
     num_layers = model_config["num_layers"]
-    max_seq_len = model_config["max_seq_len"]
 
-    # 动态导入 create_model (避免循环依赖)
-    from apt.trainops.scripts.pretrain_quickcook import create_model
-    model = create_model(
-        arch=arch,
-        vocab_size=vocab_size,
-        d_model=d_model,
-        num_heads=num_heads,
-        num_layers=num_layers,
-        max_seq_len=max_seq_len,
-    )
+    # 动态导入 (避免循环依赖); 按 model_config 建, 含 decoder_only_weights 等结构开关
+    from apt.trainops.scripts.pretrain_quickcook import create_model_from_config
+    model = create_model_from_config(model_config)
 
     # 协变训练改过结构 (层间连接 / FFN→MoE / 专家增减) 时, 先按记录的结构改造, 否则权重形状对不上
     cov_spec = model_config.get("covariance_structure")

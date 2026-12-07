@@ -113,6 +113,7 @@ def run_benchmark(
         num_heads=num_heads,
         num_layers=num_layers,
         max_seq_len=seq_len,
+        decoder_only_weights=(arch == "apt"),   # 与 quickcook 新建 APT 的默认结构一致
     ).to(device)
 
     n_params = sum(p.numel() for p in model.parameters())

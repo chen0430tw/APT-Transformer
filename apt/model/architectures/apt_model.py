@@ -1145,6 +1145,8 @@ class APTDecoderLayer(nn.Module):
         use_rope: bool = False,         # ← RoPE 开关
         # GPT-only 开关：False 时 cross-attn 被旁路
         use_cross_attn: bool = True,
+        # False = 不建 cross-attn 子层 (multihead_attn / left_spin_cross_attn / norm2), 纯 LM 用不到它们
+        build_cross_attn: bool = True,
         # FFN 扩展倍率（Phi-3 风格）
         ffn_ratio: Optional[float] = None,
         # MoE 参数（默认全关闭，不影响现有训练）
@@ -1184,7 +1186,8 @@ class APTDecoderLayer(nn.Module):
         )
 
         # 编码器-解码器注意力层（cross-attn 不加 RoPE，位置已由 self-attn 编码）
-        self.multihead_attn = AutopoieticAttention(
+        self.build_cross_attn = build_cross_attn
+        self.multihead_attn = None if not build_cross_attn else AutopoieticAttention(
             embed_dim=d_model,
             num_heads=nhead,
             dropout=dropout,
@@ -1224,7 +1227,7 @@ class APTDecoderLayer(nn.Module):
 
         # 层归一化
         self.norm1 = RMSNorm(d_model, eps=eps) if self.use_rmsnorm else nn.LayerNorm(d_model)
-        self.norm2 = RMSNorm(d_model, eps=eps) if self.use_rmsnorm else nn.LayerNorm(d_model)
+        self.norm2 = (RMSNorm(d_model, eps=eps) if self.use_rmsnorm else nn.LayerNorm(d_model)) if build_cross_attn else None
         self.norm3 = RMSNorm(d_model, eps=eps) if self.use_rmsnorm else nn.LayerNorm(d_model)
         self.dropout1 = nn.Dropout(dropout)
         self.dropout2 = nn.Dropout(dropout)
@@ -1267,6 +1270,8 @@ class APTDecoderLayer(nn.Module):
             self.left_spin_self_attn = None
             self.left_spin_cross_attn = None
             self.left_spin_ffn = None
+        if not build_cross_attn:
+            self.left_spin_cross_attn = None
 
     def forward(
         self,
@@ -1415,6 +1420,9 @@ class APTModelConfiguration:
         # GPT-only 开关（旁路式，保留 Encoder 结构不删除）
         decoder_only: bool = True,   # True=GPT-only forward；False=seq2seq forward
         use_cross_attn: bool = False,  # DecoderLayer 是否启用 cross-attn
+        # True = 只建 decoder-only 前向用到的权重: 不建 encoder 层 / encoder_norm, decoder 层不建 cross-attn。
+        # 默认 False 保持旧结构 (旧检查点里有这些权重)。为 True 时只能走 decoder_only 前向。
+        decoder_only_weights: bool = False,
         # FFN 扩展倍率（Phi-3 风格，None 保持 d_ff 不变）
         ffn_ratio: Optional[float] = None,
         # MoE 参数（默认全关闭，不影响现有训练）
@@ -1465,6 +1473,7 @@ class APTModelConfiguration:
         # GPT-only 开关
         self.decoder_only = decoder_only
         self.use_cross_attn = use_cross_attn
+        self.decoder_only_weights = decoder_only_weights
 
         # FFN 扩展倍率
         self.ffn_ratio = ffn_ratio
@@ -1568,6 +1577,9 @@ class APTModel(nn.Module):
         # GPT-only 开关
         self.decoder_only = bool(getattr(config, "decoder_only", True))
         use_cross_attn = bool(getattr(config, "use_cross_attn", False))
+        self.decoder_only_weights = bool(getattr(config, "decoder_only_weights", False))
+        if self.decoder_only_weights and (not self.decoder_only or use_cross_attn):
+            raise ValueError("decoder_only_weights=True 时没有 encoder / cross-attn, 需要 decoder_only=True 且 use_cross_attn=False")
 
         # MoE 参数
         ffn_ratio = getattr(config, "ffn_ratio", None)
@@ -1581,7 +1593,7 @@ class APTModel(nn.Module):
 
         # 创建编码器层
         encoder_layers = []
-        for _ in range(config.num_encoder_layers):
+        for _ in range(0 if self.decoder_only_weights else config.num_encoder_layers):
             encoder_layers.append(
                 APTEncoderLayer(d_model=config.d_model,
                     nhead=config.num_heads,
@@ -1644,6 +1656,7 @@ class APTModel(nn.Module):
                     use_rmsnorm=use_rmsnorm,
                     use_swiglu=use_swiglu,
                     use_cross_attn=use_cross_attn,
+                    build_cross_attn=not self.decoder_only_weights,
                     # MoE 参数
                     ffn_ratio=ffn_ratio,
                     use_moe=use_moe,
@@ -1659,7 +1672,8 @@ class APTModel(nn.Module):
         self.decoder_layers = nn.ModuleList(decoder_layers)
         
         # 最终层归一化
-        self.encoder_norm = RMSNorm(config.d_model, eps=getattr(config, 'layer_norm_eps', 1e-6)) if use_rmsnorm else nn.LayerNorm(config.d_model)
+        self.encoder_norm = None if self.decoder_only_weights else (
+            RMSNorm(config.d_model, eps=getattr(config, 'layer_norm_eps', 1e-6)) if use_rmsnorm else nn.LayerNorm(config.d_model))
         self.decoder_norm = RMSNorm(config.d_model, eps=getattr(config, 'layer_norm_eps', 1e-6)) if use_rmsnorm else nn.LayerNorm(config.d_model)
         
         # 输出投影
@@ -1811,6 +1825,8 @@ class APTModel(nn.Module):
         返回:
             memory: 编码器输出
         """
+        if getattr(self, "decoder_only_weights", False):
+            raise RuntimeError("该模型按 decoder_only_weights 构建, 没有 encoder, 只能用 forward_lm / generate_lm")
         # 获取词嵌入
         src = self.token_embedding(src_tokens) * self.embed_scale
     

@@ -240,6 +240,12 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft      --res
 
 `--stage math` 是旧的数学推理强化配置 (proof-pile-2 / finemath-4plus / auto_math_text / 代码), 不在主线上。
 
+**APT 只建用得到的权重 (2026-12-07 起)**：以前 quickcook 建 APT 时还会建 `num_layers` 层 encoder 和每层的 cross-attn，
+LM 训练从不经过它们，白占参数量和检查点体积。
+- 新模型默认不建这些，`model_config` 里记 `decoder_only_weights: true`。`--resume`、`load_model` 和评估工具都按这个记录建模型，旧检查点照常能读。
+- 要旧结构就加 `--apt-legacy-weights`。两种结构的随机初始化不同，同一个种子得到的初始权重不一样。
+- 本文档里 57M 那条的 "85.60M / 95.05M" 是旧结构的账面数字，实际参与训练的是 57.2M / 66.7M。
+
 ### 本地纯文本继续预训练: `--text-path`
 
 把书稿、语料等本地纯文本直接当预训练数据，不用先转成 SFT 对话。

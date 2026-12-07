@@ -273,6 +273,27 @@ def test_reflect_evidence_and_probe_mode_restores_state():
     assert abs(probe_loss(m, [_batch(1), _batch(2)], CPU) - ev["loss"]) < 1e-4
 
 
+def test_reflect_micro_batch_keeps_loss_and_link_grad(tmp_path):
+    """反思分小批 (省显存): 损失、连接梯度、专家路由份额与整批相同; Taylor 重要度改为逐小批取绝对值, 仍有限且为正"""
+    m = _model()
+    enable_links(m)
+    m.decoder_layers[1].ffn = upcycle_dense(m.decoder_layers[1].ffn, 1.0, torch.Generator().manual_seed(0))
+    probes = [_batch(1, b=4), _batch(2, b=4)]
+    full = Reflector().reflect(m, probes, CPU)
+    for mb in (1, 3):                                       # 3: 最后一个小批不满
+        ev = Reflector(micro_batch=mb).reflect(m, probes, CPU)
+        assert abs(ev["loss"] - full["loss"]) < 1e-5
+        assert torch.allclose(torch.tensor(ev["link_g"]), torch.tensor(full["link_g"]), rtol=1e-4, atol=1e-7)
+        assert torch.allclose(torch.tensor(ev["experts"][1]["share"]), torch.tensor(full["experts"][1]["share"]),
+                              atol=1e-5)
+        for k in ("attn", "ffn"):
+            assert all(math.isfinite(v) and v > 0 for v in ev[k])
+        assert abs(probe_loss(m, probes, CPU, micro_batch=mb) - full["loss"]) < 1e-5
+    # 控制器把配置传到反思
+    ctrl = CovarianceController(m, CovarianceConfig(probe_micro_batch=2), str(tmp_path), lambda n: 0, CPU)
+    assert ctrl.reflector.micro_batch == 2
+
+
 # ---------------------------------------------------------------- 控制器
 
 def _train_loop(m, ctrl, opt, steps, start=0):

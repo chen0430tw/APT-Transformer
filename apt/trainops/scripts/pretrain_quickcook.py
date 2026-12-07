@@ -280,13 +280,17 @@ MODEL_REGISTRY: Dict[str, Tuple[str, str]] = {
 
 
 def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
-                 num_layers: int, max_seq_len: int) -> nn.Module:
+                 num_layers: int, max_seq_len: int, decoder_only_weights: bool = False) -> nn.Module:
     """
     根据架构名称创建模型。
 
     APT/APT-Lite 使用 APTModelConfiguration (config 对象);
     其他模型直接用关键字参数。
+    decoder_only_weights: 仅 APT。True = 只建 decoder-only 前向用到的权重 (不建 encoder 层和 cross-attn,
+        这些在 LM 训练里从不参与前向); 默认 False 是旧结构, 旧检查点按它保存。
     """
+    if decoder_only_weights and arch != "apt":
+        raise ValueError(f"decoder_only_weights 只支持 --model-arch apt, 当前 {arch}")
     if arch not in MODEL_REGISTRY:
         raise ValueError(
             f"未知模型架构: {arch}, 可选: {list(MODEL_REGISTRY.keys())}"
@@ -307,6 +311,7 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
             num_encoder_layers=num_layers,
             num_decoder_layers=num_layers,
             max_seq_len=max_seq_len,
+            **({"decoder_only_weights": True} if decoder_only_weights else {}),
         )
         model = model_cls(config)
     elif arch == "gpt5":
@@ -417,9 +422,19 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
     return model
 
 
+def create_model_from_config(mc: dict) -> nn.Module:
+    """按检查点里的 model_config 建模型 (含 decoder_only_weights; 协变结构另由 apply_structure 恢复)。
+
+    读 quickcook 检查点的脚本都应该用它, 不要自己按位置参数调 create_model, 否则会漏掉结构开关。
+    """
+    return create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"], mc["num_layers"],
+                        mc["max_seq_len"], decoder_only_weights=bool(mc.get("decoder_only_weights", False)))
+
+
 # ============================================================================
 # 工具: 持续课程学习 (Curriculum Hot-Swap)
 # ============================================================================
+
 
 class CurriculumManager:
     """
@@ -675,6 +690,8 @@ class ProgressTracker:
                     _json.dump(trace, fh, ensure_ascii=False, indent=2, allow_nan=True)
             except Exception:
                 pass
+
+
 
 
 def _tensor_nbytes(obj: Any) -> int:
@@ -4466,6 +4483,9 @@ def parse_args():
     parser.add_argument("--max-seq-len", type=int, default=2048, help="最大序列长度")
     parser.add_argument("--resume", type=str, default=None,
                         help="从检查点恢复 (检查点 .pt 文件路径)")
+    parser.add_argument("--apt-legacy-weights", action="store_true",
+                        help="APT 新模型仍按旧结构建 (含 encoder 层和每层 cross-attn, LM 训练里从不参与前向)。"
+                             "默认只建 decoder-only 用到的权重; --resume 时一律按检查点的结构, 此选项无效")
 
     # --- 训练超参 ---
     parser.add_argument("--epochs", type=int, default=1, help="训练轮数")
@@ -4535,6 +4555,8 @@ def parse_args():
     cov.add_argument("--cov-interval", type=int, default=1000, help="每多少步反思一次")
     cov.add_argument("--cov-warmup", type=int, default=1000, help="前多少步只反思不改结构")
     cov.add_argument("--cov-probe-batches", type=int, default=4, help="探针批次数 (从数据流开头取出, 不参与训练)")
+    cov.add_argument("--cov-probe-micro-batch", type=int, default=0,
+                     help="反思 / 探针损失每次前向的序列数, 0 = 整批。大模型上反思的 eager 前向 + 反向很占显存时调小 (如 8)")
     cov.add_argument("--cov-review-steps", type=int, default=1000, help="结构改动后多少步做延迟复评")
     cov.add_argument("--cov-max-experts", type=int, default=8, help="单层专家上限")
     cov.add_argument("--cov-max-total-experts", type=int, default=16, help="全模型专家总数上限 (dense 层按 1 计)")
@@ -4839,16 +4861,6 @@ def main():
     if rank == 0:
         logger.info(f"分词器词表大小: {tokenizer.vocab_size}")
 
-    # --- 模型 ---
-    model = create_model(
-        arch=args.model_arch,
-        vocab_size=tokenizer.vocab_size,
-        d_model=args.d_model,
-        num_heads=args.num_heads,
-        num_layers=args.num_layers,
-        max_seq_len=args.max_seq_len,
-    )
-
     # 只读文件、验格式；load_state_dict 延迟到 VB/LECAC 包裹之后执行
     # 原因：VB 把 nn.Linear 包成 VBOptimizedLinearV64(self.base=Linear)，
     #       保存的 key 是 module.base.weight；裸模型 key 是 module.weight。
@@ -4873,6 +4885,25 @@ def main():
                 f"  需要 key 'model_state_dict', 实际包含: {available_keys}\n"
                 f"  可能原因: checkpoint 来自不同版本或不同训练脚本"
             )
+
+    # --- 模型 (在读检查点之后建: 结构开关要跟检查点一致) ---
+    # APT 默认只建 decoder-only 用到的权重; 续训时按检查点 model_config 里的记录 (旧检查点没有这一项 = 旧结构)
+    if _resume_ckpt is not None:
+        _decoder_only_weights = bool((_resume_ckpt.get("model_config") or {}).get("decoder_only_weights", False))
+    else:
+        _decoder_only_weights = args.model_arch == "apt" and not args.apt_legacy_weights
+    model = create_model(
+        arch=args.model_arch,
+        vocab_size=tokenizer.vocab_size,
+        d_model=args.d_model,
+        num_heads=args.num_heads,
+        num_layers=args.num_layers,
+        max_seq_len=args.max_seq_len,
+        decoder_only_weights=_decoder_only_weights,
+    )
+    if rank == 0 and args.model_arch == "apt":
+        logger.info("APT 结构: " + ("只建 decoder-only 用到的权重" if _decoder_only_weights
+                                    else "旧结构 (含不参与前向的 encoder 层和 cross-attn)"))
 
     # --- 协变结构: 检查点里记录了协变改造后的结构时先照着改, 否则权重形状对不上 ---
     _cov_spec = (_resume_ckpt.get("model_config") or {}).get("covariance_structure") if _resume_ckpt else None
@@ -5225,7 +5256,8 @@ def main():
         from apt.model.layers.covariance import CovarianceConfig
         _cov_config = CovarianceConfig(
             interval=args.cov_interval, warmup_steps=args.cov_warmup,
-            probe_batches=args.cov_probe_batches, review_steps=args.cov_review_steps,
+            probe_batches=args.cov_probe_batches, probe_micro_batch=args.cov_probe_micro_batch,
+            review_steps=args.cov_review_steps,
             max_experts=args.cov_max_experts, max_total_experts=args.cov_max_total_experts,
             cost_coef=args.cov_cost_coef, upcycle=not args.cov_no_upcycle, seed=args.seed,
         )
@@ -5271,6 +5303,7 @@ def main():
             "num_heads": args.num_heads,
             "num_layers": args.num_layers,
             "max_seq_len": args.max_seq_len,
+            **({"decoder_only_weights": True} if _decoder_only_weights else {}),
             **({"covariance_structure": _cov_spec} if _cov_spec else {}),
         },
         covariance_config=_cov_config,

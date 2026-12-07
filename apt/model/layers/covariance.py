@@ -352,6 +352,9 @@ class CovarianceConfig:
     interval: int = 1000           # 每多少步反思一次
     warmup_steps: int = 1000       # 前多少步不做结构改动 (仍然反思、记录)
     probe_batches: int = 4         # 探针批次数 (从训练流开头取出, 不参与训练)
+    probe_micro_batch: int = 0     # 反思 / 探针损失时每次前向的序列数, 0 = 整批。反思走 eager 前向 + 反向, 大模型上
+                                   # 整批的激活和 fp32 logits 很占显存 (1B、batch 32×1024 时比训练多约 70 GB); 切小批后
+                                   # 损失、连接梯度、专家统计不变, Taylor 重要度的绝对值改在每个小批上取
     review_steps: int = 1000       # 延迟复评的间隔步数
     immediate_tol: float = 0.02    # 立刻复评: 损失上升超过此值 (nats) 就回退
     review_tol: float = 0.01       # 延迟复评: 比预期差不超过此值时延长观察一次
@@ -405,11 +408,22 @@ def _probe_mode(model: nn.Module):
         model.train(was_training)
 
 
-def probe_loss(model: nn.Module, batches: List[Dict[str, torch.Tensor]], device) -> float:
-    """只算探针损失 (复评用)"""
+def _micro_batches(batches: List[Dict[str, torch.Tensor]], micro_batch: int = 0):
+    """把每个探针批次按序列切成至多 micro_batch 条的小批 (0 = 不切)"""
+    for b in batches:
+        n = b["input_ids"].size(0)
+        if micro_batch <= 0 or micro_batch >= n:
+            yield b
+            continue
+        for s in range(0, n, micro_batch):
+            yield {k: v[s:s + micro_batch] for k, v in b.items()}
+
+
+def probe_loss(model: nn.Module, batches: List[Dict[str, torch.Tensor]], device, micro_batch: int = 0) -> float:
+    """只算探针损失 (复评用); micro_batch > 0 时分小批前向, 结果相同"""
     tot, n = 0.0, 0
     with _probe_mode(model), torch.no_grad():
-        for b in batches:
+        for b in _micro_batches(batches, micro_batch):
             ids, lab = b["input_ids"].to(device), b["labels"].to(device)
             with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
                 logits = model.forward_lm(ids)
@@ -423,8 +437,9 @@ def probe_loss(model: nn.Module, batches: List[Dict[str, torch.Tensor]], device)
 class Reflector:
     """R(S_t, e_t): 在探针上量出各模块、连接、专家的实际作用"""
 
-    def __init__(self, sim_tokens: int = 1024):
+    def __init__(self, sim_tokens: int = 1024, micro_batch: int = 0):
         self.sim_tokens = sim_tokens
+        self.micro_batch = micro_batch   # 每次前向 + 反向的序列数, 0 = 整批 (见 CovarianceConfig.probe_micro_batch)
 
     def reflect(self, model: nn.Module, batches: List[Dict[str, torch.Tensor]], device) -> Dict[str, Any]:
         L = len(model.decoder_layers)
@@ -433,9 +448,11 @@ class Reflector:
                "attn": [0.0] * L, "auto": [0.0] * L, "ffn": [0.0] * L,
                "experts": [None] * L, "link_g": None, "link_c": None}
         with _probe_mode(model):
-            for b in batches:
+            for b in _micro_batches(batches, self.micro_batch):
                 ids, lab = b["input_ids"].to(device), b["labels"].to(device)
                 ntok = _token_count(lab)
+                if ntok == 0:
+                    continue
                 attn_out, ffn_io = [None] * L, [None] * L
                 hooks = []
                 for i, layer in enumerate(model.decoder_layers):
@@ -732,7 +749,7 @@ class CovarianceController:
         self.group_for = group_for
         self.logger = logger
         self.on_structure_change = on_structure_change
-        self.reflector = Reflector()
+        self.reflector = Reflector(micro_batch=cfg.probe_micro_batch)
         self.operator = CovarianceOperator(cfg)
         self.probes: List[Dict[str, torch.Tensor]] = []
         self.history: List[Tuple[int, float, float]] = []   # (step, 累计学习率 τ, 探针损失), 当前结构下的反思
@@ -825,7 +842,7 @@ class CovarianceController:
         undo = self._execute(ch)
         sync_optimizer(optimizer, model, self.group_for)
         self._structure_changed()
-        loss_after = probe_loss(model, self.probes, self.device)
+        loss_after = probe_loss(model, self.probes, self.device, self.cfg.probe_micro_batch)
         rec = {"event": "apply", "step": step, "level": ch.level, "op": ch.op, "target": list(ch.target),
                "reason": ch.reason, "loss_before": loss_before, "loss_after": loss_after,
                "cost": ch.cost, "structure": get_structure(model)}
@@ -845,7 +862,7 @@ class CovarianceController:
 
     def _review(self, step: int, optimizer) -> None:
         p = self.pending
-        loss_now = probe_loss(self.model, self.probes, self.device)
+        loss_now = probe_loss(self.model, self.probes, self.device, self.cfg.probe_micro_batch)
         expected, e_tau, e_ln = self._expected(p)
         required = self.cfg.cost_coef * max(p.change.cost, 0.0)
         margin = loss_now - (expected - required)
@@ -869,7 +886,7 @@ class CovarianceController:
             self._structure_changed()
             self.tabu[p.change.key] = self.n_reflect + self.cfg.tabu_reflections + 1
             rec["decision"] = "rollback"
-            rec["loss_after_rollback"] = probe_loss(self.model, self.probes, self.device)
+            rec["loss_after_rollback"] = probe_loss(self.model, self.probes, self.device, self.cfg.probe_micro_batch)
             self.history = [(step, self.tau, rec["loss_after_rollback"])]
         self._log(rec)
 

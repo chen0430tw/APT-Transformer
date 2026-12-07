@@ -111,7 +111,7 @@ def _probe_batch(run_dir: str, seq_len: int, n_seq: int, device, hlbd_path: Opti
 
 def compute(args) -> Dict:
     import torch
-    from apt.trainops.scripts.pretrain_quickcook import QuickCookTrainer, create_model
+    from apt.trainops.scripts.pretrain_quickcook import QuickCookTrainer, create_model_from_config
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     paths = sorted(glob.glob(os.path.join(args.ckpt_dir, "checkpoint_step_*.pt")), key=_step_of)
@@ -122,8 +122,7 @@ def compute(args) -> Dict:
 
     final = _load_state(paths[-1])
     mc = final["model_config"]
-    model = create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"],
-                         mc["num_layers"], mc["max_seq_len"]).to(device)
+    model = create_model_from_config(mc).to(device)
     if mc.get("covariance_structure"):   # 协变改过结构的检查点: 先改造再加载
         from apt.model.layers.covariance import apply_structure
         apply_structure(model, mc["covariance_structure"])

@@ -9,7 +9,7 @@ import torch
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, _ROOT); sys.path.insert(0, os.path.join(_ROOT, "tools", "visualization"))
 from quickcook_landscape import _load_state
-from apt.trainops.scripts.pretrain_quickcook import AdaptiveBPETokenizer, create_model
+from apt.trainops.scripts.pretrain_quickcook import AdaptiveBPETokenizer, create_model_from_config
 
 tokp, trainp, holdp = sys.argv[1:4]
 models = [a.split("=", 1) for a in sys.argv[4:]]
@@ -52,8 +52,8 @@ def hit(out, gold):
 
 for tag, path in models:
     ck = _load_state(path); mc = ck["model_config"]
-    m = create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"], mc["num_layers"], mc["max_seq_len"]).cuda()
-    m.load_state_dict(ck["model_state_dict"], strict=True); m.eval()
+    m = create_model_from_config(mc).cuda()
+    __import__("apt.model.layers.covariance", fromlist=["x"]).load_covariant_state(m, ck, strict=True); m.eval()
 
     @torch.no_grad()
     def greedy(prompt, n=24):

@@ -134,7 +134,7 @@ def main():
     Linker(args.run_dir, args.keep_dir).start()
 
     import torch
-    from apt.trainops.scripts.pretrain_quickcook import QuickCookTrainer, create_model
+    from apt.trainops.scripts.pretrain_quickcook import QuickCookTrainer, create_model_from_config
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = device.type == "cuda"
@@ -148,8 +148,10 @@ def main():
     # ── 用第一个 checkpoint 建模型与探针 batch ──
     first = _load_state(kept_paths()[0])
     mc = first["model_config"]
-    model = create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"],
-                         mc["num_layers"], mc["max_seq_len"]).to(device)
+    model = create_model_from_config(mc).to(device)
+    if mc.get("covariance_structure"):   # 协变改过结构的检查点: 先改造再加载
+        from apt.model.layers.covariance import apply_structure
+        apply_structure(model, mc["covariance_structure"])
     model.load_state_dict(first["model_state_dict"])
     model.eval()
     del first
