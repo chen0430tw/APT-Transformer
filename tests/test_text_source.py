@@ -130,3 +130,30 @@ def test_dataset_bad_path_fails_fast(tmp_path):
         InterleavedStreamDataset(_CharTok("a"), max_seq_len=64, weights={"text": 1.0},
                                  text_path=str(tmp_path / "missing.md"),
                                  use_c4=False, use_mc4_zh=False, use_fineweb=False)
+
+
+def test_sft_text_mix_ratio_and_labels(tmp_path):
+    import json
+    from apt.trainops.scripts.pretrain_quickcook import SFTPackedDataset, SFTTextMixDataset
+    text = "\n\n".join(f"第{i}节：" + "协变把自生成整合进结构。" * 3 for i in range(60))
+    book = _write(tmp_path / "book.md", text)
+    convs = [{"prompt": f"问题{i}", "response": f"回答{i}。"} for i in range(50)]
+    sft = tmp_path / "sft.json"
+    sft.write_text(json.dumps(convs, ensure_ascii=False), encoding="utf-8")
+    tok = _CharTok(text + "".join(c["prompt"] + c["response"] for c in convs) + "用户：助手：\n")
+    sft_ds = SFTPackedDataset(tok, max_seq_len=64, sft_spec=str(sft))
+    text_ds = InterleavedStreamDataset(tok, max_seq_len=64, weights={"text": 1.0}, text_path=book,
+                                       text_doc_chars=500, use_c4=False, use_mc4_zh=False, use_fineweb=False)
+    mix = SFTTextMixDataset(sft_ds, text_ds, text_ratio=0.3)
+    n_text = n = 0
+    for item in itertools.islice(mix, 2000):
+        n += 1
+        lab = item["labels"]
+        if (lab == -100).any():                     # SFT 块: 提问部分不算 loss
+            assert "用户" in tok.decode(item["input_ids"].tolist())
+        else:                                       # 纯文本块: 整块算 loss, 是原文连续片段
+            n_text += 1
+            assert tok.decode(torch.cat([item["input_ids"], lab[-1:]]).tolist()) in text
+    assert abs(n_text / n - 0.3) < 0.05
+    with pytest.raises(ValueError):
+        SFTTextMixDataset(sft_ds, text_ds, text_ratio=1.0)

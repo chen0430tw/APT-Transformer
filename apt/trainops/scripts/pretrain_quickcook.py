@@ -2421,6 +2421,37 @@ class SFTPackedDataset(torch.utils.data.IterableDataset):
         return {"input_ids": t[:-1], "labels": labels}
 
 
+class SFTTextMixDataset(torch.utils.data.IterableDataset):
+    """
+    SFT 对话 + 本地纯文本混合 (--sft-data 与 --text-path 同时给出时使用)。
+
+    每个训练块以概率 text_ratio 取自本地纯文本 (整块计算 loss, 继续预训练原文),
+    否则取自 SFT 对话 (只对助手回答计算 loss, 作为回放保住对话能力)。
+    两边产出的块格式相同 ({"input_ids", "labels"}, 长度 ≤ max_seq_len), 共用 quickcook_collate_fn。
+    两个子数据集各自按 (rank × DataLoader worker) 分片、各自无限循环; 抽签的随机数按分片设种子。
+    """
+
+    def __init__(self, sft_dataset: "SFTPackedDataset", text_dataset: "InterleavedStreamDataset",
+                 text_ratio: float, seed: int = 42, rank: int = 0, world_size: int = 1):
+        super().__init__()
+        if not 0.0 < text_ratio < 1.0:
+            raise ValueError(f"SFT + 纯文本混合时 --weight-text 必须在 (0, 1) 之间: {text_ratio}")
+        self.sft_dataset = sft_dataset
+        self.text_dataset = text_dataset
+        self.text_ratio = float(text_ratio)
+        self.seed = seed
+        self.rank = rank
+        self.world_size = world_size
+
+    def __iter__(self) -> Iterator[Dict[str, torch.Tensor]]:
+        import random
+        shard_idx, n_shards = _data_shard(self.rank, self.world_size)
+        rng = random.Random(self.seed * 7919 + shard_idx)
+        sft_it, text_it = iter(self.sft_dataset), iter(self.text_dataset)
+        while True:
+            yield next(text_it) if rng.random() < self.text_ratio else next(sft_it)
+
+
 def quickcook_collate_fn(
     batch: List[Dict[str, torch.Tensor]],
     pad_token_id: int = 0,
@@ -4292,7 +4323,8 @@ def parse_args():
                              "'*N' 后缀表示上采样 N 倍; 目录会递归收集 .txt/.md/.markdown/.text/.rst/.tex。"
                              "例: data/book.md*4,corpus/novels/ 。读完一遍从头循环, 按 --weight-text 与其他数据源混合")
     parser.add_argument("--weight-text", type=float, default=0.50,
-                        help="本地纯文本采样权重 (默认 0.50, 需 --text-path; 关掉其他数据源时它就是唯一来源)")
+                        help="本地纯文本采样权重 (默认 0.50, 需 --text-path; 关掉其他数据源时它就是唯一来源)。"
+                             "与 --sft-data 同时使用时表示纯文本块所占比例, 其余为 SFT 对话回放")
     parser.add_argument("--text-doc-chars", type=int, default=6000,
                         help="本地纯文本按空行分段后合并成约多少字符一篇文档 (默认 6000); "
                              "文档内连续切成 max_seq_len 的训练块")
@@ -4342,7 +4374,8 @@ def parse_args():
                         help="SFT 对话数据 (JSON 列表或 JSONL; 逗号分隔多文件, '*N' 上采样)。"
                              "指定后进入 SFT 模式: 只用这些对话, 只对助手回答计算 loss。"
                              "支持 prompt/response、instruction/input/output、ShareGPT conversations、"
-                             "OpenAI messages 格式。通常配合 --resume 从预训练检查点开始")
+                             "OpenAI messages 格式。通常配合 --resume 从预训练检查点开始。"
+                             "同时给 --text-path 时与本地纯文本混合 (按 --weight-text 比例)")
     parser.add_argument("--sft-user-tag", type=str, default="用户：", help="SFT 模板的用户前缀")
     parser.add_argument("--sft-assistant-tag", type=str, default="助手：", help="SFT 模板的助手前缀")
     parser.add_argument("--wiki-langs", type=str, nargs="+", default=["en"],
@@ -5126,6 +5159,24 @@ def main():
             rank=rank,
             world_size=world_size,
         )
+        if args.text_path:
+            # SFT + 本地纯文本混合: 原文继续预训练, 对话数据做回放保住对话能力
+            text_dataset = InterleavedStreamDataset(
+                tokenizer=tokenizer,
+                max_seq_len=args.max_seq_len,
+                weights={"text": 1.0},
+                text_path=args.text_path,
+                text_doc_chars=args.text_doc_chars,
+                use_c4=False, use_mc4_zh=False, use_fineweb=False,
+                seed=args.seed,
+                rank=rank,
+                world_size=world_size,
+            )
+            train_dataset = SFTTextMixDataset(
+                train_dataset, text_dataset, text_ratio=args.weight_text,
+                seed=args.seed, rank=rank, world_size=world_size,
+            )
+            logger.info(f"SFT + 本地纯文本混合: 纯文本块占 {args.weight_text:.0%}, 其余为 SFT 对话")
     else:
         train_dataset = InterleavedStreamDataset(
             tokenizer=tokenizer,

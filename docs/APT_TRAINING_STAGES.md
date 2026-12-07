@@ -195,6 +195,38 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --resume apt_b430_1e4_
   - 从 b430 起跑 300 步（batch 4，lr 5e-5，2 个 worker），每 50 步的平均 loss 从 2.82 降到约 2.5–2.8。
   - 测试：`tests/test_text_source.py`。
 
+#### 原文 + 对话回放混合 (`--sft-data` 与 `--text-path` 同时给)
+
+只用原文续训会把对话能力冲掉：在 3070 上从 b430 用《430理论》原文续训 3000 步（batch 4，lr 5e-5，全书约 5 遍）后，自我认知从 6/8 掉到 1/8，问"你是谁"会答成书里的句子。
+
+两个参数同时给时进入混合模式：每个训练块以 `--weight-text` 的概率取原文（整块算 loss），否则取 SFT 对话（只对回答算 loss）。
+
+```bash
+# b430 的配方, 把逐节讲读 (b430_read) 换成原文; 原文 50%
+python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft --resume apt_b430_1e4_step6000.pt --lr 1e-4 \
+  --sft-data "$S/coig-cqia_train.json,$S/belle-multiturn_train.json,$S/hlbd_sft_replay.json*4,$S/b430_defs.json*40,$S/self_cog.json*100" \
+  --text-path 430理论.md --weight-text 0.5 --output-dir mix430
+```
+
+**结果**（2026-12-07，vast.ai B200）：
+- 6000 步，batch 32，用时约 4.5 分钟，全书过了约 42 遍。
+- loss 从 3.18 降到 2.85。
+
+| 评估 (对话模板 / 续写, 贪心) | b430 | 只用原文 3000 步 | **原文 + 回放 6000 步** |
+|---|---|---|---|
+| 书稿正文续写 F1 (40 处, 前 20 字全对) | 0.100 (0/40) | 0.143 (0/40) | 0.126 (0/40) |
+| 自我认知·8 题快测 | 6/8 | 1/8 | 5/8 |
+| 自我认知·没训练过的问法 (`evalb430.py`) | 12/18 | — | 9/18 |
+| 430 定义·训练内 F1 (编号写对) | 0.127 (18/40) | — | 0.141 (15/40) |
+| 430 定义·留出问法 F1 (编号写对) | 0.111 (9/19) | — | 0.122 (9/19) |
+| 430 逐节讲读·训练内 F1 | 0.038 | — | 0.059 |
+
+**结论**：
+- 回放能保住大部分对话能力。
+- 原文看了 42 遍仍然一处都背不出来。和 b430 那次的结论一样，86M 的模型背不下约 112 万 token 的原文，F1 的提升只说明模型学到了用词和格式。
+- 评估脚本：`eval_cpt.py`（书稿续写 + 8 题自我认知快测）。
+- 结果和检查点在本地 `.temp/mix430/`。
+
 ## 5. 每个阶段统一跑的评估
 
 | 评估 | 脚本 (nano5) | 看什么 |
