@@ -14,14 +14,17 @@ APT 模型微调: 封装 pretrain_quickcook (QuickCook) 的续训流程。
   3. 把 epochs 换算成步数 (quickcook 的数据流是无限循环的, 必须给 --max-steps);
   4. 用子进程运行 quickcook, 返回最终检查点路径。
 
+协变: 起点检查点带协变结构 (model_config["covariance_structure"]) 时, quickcook 续训总会先按它改造模型;
+covariance=True (命令行 --covariance) 时微调期间继续做协变 (反思 → 结构改动 → 复评), 见 docs/APT_COVARIANCE.md。
+
 用法:
     from apt.trainops.engine.finetuner import fine_tune_model
     ckpt = fine_tune_model("apt_b430.pt", "book.md", max_steps=3000, learning_rate=5e-5, save_path="ft_book")
     ckpt = fine_tune_model("apt_b430.pt", "book.md,sft/self_cog.json*100", epochs=3, text_ratio=0.5)
 
 命令行:
-    python -m apt.apps.cli fine-tune --model-path apt_b430.pt --data-path book.md --max-steps 3000 \\
-        --learning-rate 5e-5 --save-path ft_book
+    python -m apt_model fine-tune --model-path apt_b430.pt --data-path book.md --max-steps 3000 \\
+        --learning-rate 5e-5 --save-path ft_book [--covariance]
 """
 
 import glob
@@ -146,7 +149,7 @@ def build_quickcook_args(
     max_steps: int, sft_data: Optional[str] = None, text_path: Optional[str] = None,
     text_ratio: float = 0.5, batch_size: int = 8, learning_rate: float = 5e-5,
     save_steps: Optional[int] = None, log_interval: int = 50,
-    extra_args: Sequence[str] = (),
+    covariance: bool = False, extra_args: Sequence[str] = (),
 ) -> List[str]:
     """拼出 pretrain_quickcook 的命令行参数 (不含 python -m ...)"""
     if not (sft_data or text_path):
@@ -177,6 +180,12 @@ def build_quickcook_args(
     else:
         # 只用纯文本: 关掉默认的网络数据源, 本地文本是唯一来源
         args += ["--text-path", text_path, "--weight-text", "1.0", "--no-c4", "--no-mc4", "--no-fineweb"]
+    if covariance:
+        args.append("--covariance")
+    # 每步就是一个 batch_size 的批次 (epochs → 步数的换算按此计算); 不写的话 Blackwell 档位会把梯度累积改成 2,
+    # 每步实际吃两批, 训练的遍数就成了要求的两倍
+    if "--gradient-accumulation" not in extra_args:
+        args += ["--gradient-accumulation", "1"]
     if "--no-distributed" not in extra_args and not os.environ.get("WORLD_SIZE"):
         args.append("--no-distributed")
     return args + list(extra_args)
@@ -247,6 +256,7 @@ class FineTuner:
         save_path: str = "apt_model_finetuned",
         save_steps: Optional[int] = None,
         log_interval: int = 50,
+        covariance: bool = False,
         extra_args: Sequence[str] = (),
         dry_run: bool = False,
     ) -> str:
@@ -259,6 +269,7 @@ class FineTuner:
             epochs / max_steps: 二选一, max_steps 优先
             text_ratio: SFT 与纯文本混合时纯文本块所占比例
             save_path: quickcook 输出目录
+            covariance: 微调期间继续做协变 (quickcook --covariance; 协变只支持单卡)
             extra_args: 原样追加给 quickcook 的其他参数 (如 ["--dataloader-num-workers", "2"])
         """
         sft_data, text_path, steps = self.plan(train_data_path, sft_data, text_path, epochs,
@@ -268,7 +279,7 @@ class FineTuner:
             self.model_path, self.tokenizer_path, self.model_config, save_path, steps,
             sft_data=sft_data, text_path=text_path, text_ratio=text_ratio, batch_size=batch_size,
             learning_rate=learning_rate, save_steps=save_steps, log_interval=log_interval,
-            extra_args=extra_args,
+            covariance=covariance, extra_args=extra_args,
         )
         cmd = [sys.executable, "-m", "apt.trainops.scripts.pretrain_quickcook"] + qc_args
         if dry_run:
@@ -298,7 +309,7 @@ def fine_tune_model(
 ) -> str:
     """
     微调 APT 模型的便捷函数, 返回最终检查点路径。
-    其余关键字参数 (sft_data / text_path / text_ratio / save_steps / log_interval / extra_args / dry_run)
+    其余关键字参数 (sft_data / text_path / text_ratio / save_steps / log_interval / covariance / extra_args / dry_run)
     传给 FineTuner.fine_tune。
     """
     ft = FineTuner(pretrained_model_path, tokenizer_path=tokenizer_path, logger=logger)

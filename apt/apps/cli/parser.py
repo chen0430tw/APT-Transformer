@@ -167,6 +167,10 @@ Examples:
                                     '.json/.jsonl dialogues with plain text (default: 0.5)')
     finetune_group.add_argument('--save-steps', type=int, default=500,
                                help='Checkpoint save interval in steps (default: 500)')
+    finetune_group.add_argument('--covariance', action='store_true',
+                               help='fine-tune: keep running covariance (structure reflection / change / review) '
+                                    'during fine-tuning; single GPU only. A covariance structure saved in the '
+                                    'checkpoint is always restored, with or without this flag')
 
     # ===============================
     #  Cache related arguments

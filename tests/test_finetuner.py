@@ -120,6 +120,16 @@ def test_build_args_accepted_by_quickcook(tmp_path, monkeypatch):
                                                  **common), monkeypatch)
     assert (a.sft_data, a.text_path, a.weight_text, a.save_interval, a.dataloader_num_workers) == \
         ("/x/c.json", "/x/b.md", 0.3, 50, 2)
+    # 协变: 默认不开, covariance=True 时传 --covariance
+    assert a.covariance is False
+    a = _parse_quickcook(ft.build_quickcook_args(sft_data="/x/c.json", covariance=True, **common), monkeypatch)
+    assert a.covariance is True and a.sft_data == "/x/c.json"
+    # 梯度累积显式为 1 (Blackwell 档位只改未显式给出的值), 每步 = 一个 batch, 与 epochs 换算一致; extra_args 可覆盖
+    assert a.gradient_accumulation == 1 and "--gradient-accumulation" in ft.build_quickcook_args(
+        sft_data="/x/c.json", **common)
+    a = _parse_quickcook(ft.build_quickcook_args(sft_data="/x/c.json", extra_args=["--gradient-accumulation", "4"],
+                                                 **common), monkeypatch)
+    assert a.gradient_accumulation == 4
     with pytest.raises(ValueError, match="text_ratio"):
         ft.build_quickcook_args(sft_data="/x/c.json", text_path="/x/b.md", text_ratio=1.0, **common)
     with pytest.raises(ValueError, match="没有训练数据"):
@@ -170,3 +180,6 @@ def test_cli_rejects_unsupported_options(cli_mod, monkeypatch):
     assert kw["pretrained_model_path"] == "m.pt" and kw["epochs"] == 2 and kw["max_steps"] is None
     assert mod.run_fine_tune_command(types.SimpleNamespace(**{**base, "max_steps": 300})) == 0
     assert called[1]["epochs"] is None and called[1]["max_steps"] == 300
+    assert called[1]["covariance"] is False
+    assert mod.run_fine_tune_command(types.SimpleNamespace(**{**base, "max_steps": 300, "covariance": True})) == 0
+    assert called[2]["covariance"] is True

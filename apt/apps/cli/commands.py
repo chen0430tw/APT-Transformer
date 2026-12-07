@@ -2410,11 +2410,11 @@ def run_fine_tune_command(args):
 
     用法:
         # 对话 SFT (.json / .jsonl)
-        python -m apt.apps.cli fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000
+        python -m apt_model fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000
         # 本地纯文本继续预训练 (.txt / .md / 目录)
-        python -m apt.apps.cli fine-tune --model-path apt.pt --data-path book.md --epochs 3
+        python -m apt_model fine-tune --model-path apt.pt --data-path book.md --epochs 3
         # 纯文本 + 对话回放混合 (纯文本块占 --text-ratio)
-        python -m apt.apps.cli fine-tune --model-path apt.pt --data-path book.md,self_cog.json*100 --text-ratio 0.5
+        python -m apt_model fine-tune --model-path apt.pt --data-path book.md,self_cog.json*100 --text-ratio 0.5
 
     参数:
         args: 命令行参数
@@ -2470,6 +2470,7 @@ def run_fine_tune_command(args):
             tokenizer_path=getattr(args, "tokenizer_path", None),
             text_ratio=getattr(args, "text_ratio", 0.5),
             save_steps=getattr(args, "save_steps", None),
+            covariance=getattr(args, "covariance", False),
             logger=logger,
         )
 

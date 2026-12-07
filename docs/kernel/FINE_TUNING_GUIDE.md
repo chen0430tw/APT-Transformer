@@ -23,6 +23,7 @@
 4. **换算训练步数**：quickcook 的数据流会无限循环，所以必须给出步数。给了 `--max-steps` 就直接用；否则用分词器把数据实际编码一遍，按 `--epochs` 换算成步数。
    - 一遍数据的块数约等于 token 数 ÷ `max_seq_len`。
    - 混合时，epochs 指纯文本 (也就是新内容) 过几遍，SFT 部分按比例跟着走。
+   - 梯度累积固定为 1，每步就是 `--batch-size` 个样本，换算才对得上。不显式给出的话，Blackwell 档位会把梯度累积改成 2，实际训练的遍数会翻倍。
 5. **启动训练**：用子进程运行 quickcook，结束后返回最后一个检查点的路径。
 
 ## 命令行
@@ -50,6 +51,9 @@ python -m apt_model fine-tune --model-path apt.pt \
 | `--tokenizer-path` | 分词器，默认在检查点旁边找 |
 | `--save-path` | 输出目录 |
 | `--save-steps` | 每隔多少步存一次检查点，结束时一定会存 |
+| `--covariance` | 微调期间继续做协变 (反思 → 结构改动 → 复评)，只支持单卡，见 [APT_COVARIANCE.md](../APT_COVARIANCE.md) |
+
+起点检查点带协变结构 (`model_config["covariance_structure"]`) 时，不论给不给 `--covariance`，都会先按它恢复结构再加载权重。
 
 **不支持的旧选项**：`--val-data-path`、`--freeze-*`、`--max-samples` 会直接报错，不会被静默忽略，因为 quickcook 没有验证集早停和层冻结。`--early-stopping-patience`、`--eval-steps` 对 fine-tune 不起作用。
 

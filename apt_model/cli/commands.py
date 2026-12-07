@@ -2327,6 +2327,7 @@ def run_fine_tune_command(args):
             tokenizer_path=getattr(args, "tokenizer_path", None),
             text_ratio=getattr(args, "text_ratio", 0.5),
             save_steps=getattr(args, "save_steps", None),
+            covariance=getattr(args, "covariance", False),
             logger=logger,
         )
 
