@@ -578,7 +578,7 @@ APT-Transformer/
 #### 入门必读
 - **[APT Model 使用手册](docs/kernel/APT_MODEL_HANDBOOK.md)** - 完整的模型使用手册
 - **[启动器使用指南](docs/product/LAUNCHER_README.md)** - GUI启动器使用说明
-- **[微调指南](docs/kernel/FINE_TUNING_GUIDE.md)** - LoRA和全参数微调
+- **[微调指南](docs/kernel/FINE_TUNING_GUIDE.md)** - 基于 quickcook 的续训 / 对话 SFT / 纯文本混合
 
 #### 知识蒸馏与迁移学习
 - **[知识蒸馏原理](docs/product/DISTILLATION_PRINCIPLE.md)** - 理论基础和损失函数设计

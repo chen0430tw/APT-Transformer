@@ -156,6 +156,15 @@ Examples:
                                help='Early stopping patience (default: 3)')
     finetune_group.add_argument('--eval-steps', type=int, default=100,
                                help='Evaluation interval in steps (default: 100)')
+    finetune_group.add_argument('--max-steps', type=int, default=None,
+                               help='fine-tune: total training steps (overrides --epochs, which is converted to steps '
+                                    'from the token count of the data)')
+    finetune_group.add_argument('--tokenizer-path', type=str, default=None,
+                               help='fine-tune: tokenizer json (default: tokenizer.json / the only tokenizer*.json '
+                                    'next to the checkpoint)')
+    finetune_group.add_argument('--text-ratio', type=float, default=0.5,
+                               help='fine-tune: fraction of plain-text chunks when --data-path mixes '
+                                    '.json/.jsonl dialogues with plain text (default: 0.5)')
     finetune_group.add_argument('--save-steps', type=int, default=500,
                                help='Checkpoint save interval in steps (default: 500)')
 

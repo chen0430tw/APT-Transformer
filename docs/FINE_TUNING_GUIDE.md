@@ -1,456 +1,76 @@
-# APT模型微调（Fine-tuning）完整指南
+# APT 模型微调指南
 
-## 📋 概述
+微调就是从一个已有的 quickcook 检查点加载权重，再用新数据接着训练。
 
-APT模型微调模块完全基于现有的模块化组件构建，无需重复造轮子：
-- ✅ 复用 `checkpoint.load_model()` - 加载预训练模型
-- ✅ 复用 `trainer` 的训练逻辑
-- ✅ 复用 `data loading` 功能
-- ✅ 复用 `generator` 和 `evaluator` 模块
+`fine-tune` 命令和 `apt.trainops.engine.finetuner` 只是 `pretrain_quickcook` 的一层封装。训练循环、分词、打包、学习率调度和检查点保存，都和主线训练 (见 [APT_TRAINING_STAGES.md](APT_TRAINING_STAGES.md)) 是同一套代码。
 
----
+封装替你做的事:
 
-## 🚀 快速开始
+1. **读取模型结构**：从检查点的 `model_config` 读出 `arch / d_model / num_heads / num_layers / max_seq_len`，不用手写。
+2. **找分词器**：在检查点旁边找 `tokenizer.json`，找不到就找唯一的 `tokenizer*.json`，也可以用 `--tokenizer-path` 指定。quickcook 会把分词器存进输出目录，所以微调结果可以直接作为下一次微调的起点。
+3. **按数据类型选择训练方式**：
 
-### 基础微调
+   | `--data-path` 里的项 | 训练方式 | 算 loss 的部分 |
+   |---|---|---|
+   | `.json` / `.jsonl` | SFT 对话 (`用户：…\n助手：…`)，格式支持 prompt/response、instruction/input/output、ShareGPT、OpenAI messages | 只算助手回答 |
+   | 其他文件、目录、通配符 (`.txt .md .markdown .text .rst .tex`) | 本地纯文本继续预训练 | 整段都算 |
+   | 两种都有 | 混合，纯文本块占 `--text-ratio`，其余是 SFT 对话 | 各按各的 |
 
-```bash
-# 最简单的微调命令
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path finetune_data.txt \
-  --save-path apt_model_finetuned
-```
+   规则:
+   - 多项之间用逗号分隔，每项可以加 `*N` 上采样 N 倍。
+   - 只给纯文本时，会关掉默认的网络数据源，本地文本就是唯一来源。
 
-### 完整配置微调
+4. **换算训练步数**：quickcook 的数据流会无限循环，所以必须给出步数。给了 `--max-steps` 就直接用；否则用分词器把数据实际编码一遍，按 `--epochs` 换算成步数。
+   - 一遍数据的块数约等于 token 数 ÷ `max_seq_len`。
+   - 混合时，epochs 指纯文本 (也就是新内容) 过几遍，SFT 部分按比例跟着走。
+5. **启动训练**：用子进程运行 quickcook，结束后返回最后一个检查点的路径。
 
-```bash
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path train_data.txt \
-  --val-data-path val_data.txt \
-  --epochs 5 \
-  --batch-size 8 \
-  --learning-rate 1e-5 \
-  --save-path apt_model_finetuned \
-  --freeze-embeddings \
-  --freeze-encoder-layers 2
-```
-
----
-
-## 📊 参数说明
-
-### 必需参数
-
-| 参数 | 说明 | 示例 |
-|------|------|------|
-| `--model-path` | 预训练模型路径 | `apt_model` |
-| `--data-path` | 微调训练数据路径 | `finetune_data.txt` |
-
-### 训练配置参数
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `--epochs` | 5 | 训练轮数（微调建议3-10轮） |
-| `--batch-size` | 8 | 批次大小 |
-| `--learning-rate` | 1e-5 | 学习率（微调建议1e-5到5e-5） |
-| `--save-path` | apt_model_finetuned | 模型保存路径 |
-
-### 微调专用参数
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `--val-data-path` | None | 验证数据路径 |
-| `--freeze-embeddings` | False | 是否冻结embedding层 |
-| `--freeze-encoder-layers` | None | 冻结前N层encoder |
-| `--freeze-decoder-layers` | None | 冻结前N层decoder |
-| `--early-stopping-patience` | 3 | 早停耐心值 |
-| `--eval-steps` | 100 | 评估间隔（步数） |
-| `--save-steps` | 500 | 保存检查点间隔（步数） |
-| `--max-samples` | None | 最大样本数 |
-
----
-
-## 💡 使用场景
-
-### 场景1：领域适应
-
-将通用模型微调到特定领域（如医疗、法律、金融）
+## 命令行
 
 ```bash
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path medical_texts.txt \
-  --epochs 5 \
-  --learning-rate 2e-5 \
-  --save-path apt_model_medical
+# 对话 SFT
+python -m apt_model fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000 --learning-rate 5e-5
+
+# 本地纯文本继续预训练, 按遍数换算步数
+python -m apt_model fine-tune --model-path apt.pt --data-path book.md --epochs 3 --batch-size 8
+
+# 学一本书 + 对话回放防遗忘 (纯文本 50%)
+python -m apt_model fine-tune --model-path apt.pt \
+  --data-path "book.md,sft/self_cog.json*100,sft/hlbd_sft_replay.json*4" --text-ratio 0.5 --epochs 20
 ```
 
-### 场景2：任务专精
+| 参数 | 说明 |
+|---|---|
+| `--model-path` | 起点检查点 (quickcook 格式, 需含 `model_config`) |
+| `--data-path` | 训练数据，见上表 |
+| `--max-steps` | 总步数，给了就不按 `--epochs` 换算 |
+| `--epochs` | 数据遍数，没给 `--max-steps` 时用来换算步数 (默认 20) |
+| `--batch-size` / `--learning-rate` | 每步样本数 / 学习率 (微调常用 5e-5 到 1e-4) |
+| `--text-ratio` | 混合时纯文本块所占比例 (默认 0.5) |
+| `--tokenizer-path` | 分词器，默认在检查点旁边找 |
+| `--save-path` | 输出目录 |
+| `--save-steps` | 每隔多少步存一次检查点，结束时一定会存 |
 
-微调模型以执行特定任务
+**不支持的旧选项**：`--val-data-path`、`--freeze-*`、`--max-samples` 会直接报错，不会被静默忽略，因为 quickcook 没有验证集早停和层冻结。`--early-stopping-patience`、`--eval-steps` 对 fine-tune 不起作用。
 
-```bash
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path qa_pairs.txt \
-  --val-data-path qa_val.txt \
-  --epochs 10 \
-  --learning-rate 1e-5 \
-  --save-path apt_model_qa
-```
-
-### 场景3：参数高效微调
-
-冻结大部分层，只微调顶层
-
-```bash
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path small_dataset.txt \
-  --freeze-embeddings \
-  --freeze-encoder-layers 4 \
-  --freeze-decoder-layers 4 \
-  --epochs 5 \
-  --learning-rate 3e-5 \
-  --save-path apt_model_efficient
-```
-
-**好处**：
-- 减少可训练参数
-- 降低显存占用
-- 防止过拟合
-- 训练更快
-
----
-
-## 🔧 高级功能
-
-### 1. 早停机制（Early Stopping）
-
-自动停止训练以防止过拟合：
-
-```bash
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path train.txt \
-  --val-data-path val.txt \
-  --early-stopping-patience 3  # 验证损失3轮不下降就停止
-```
-
-### 2. 层冻结策略
-
-#### 冻结Embedding层
-```bash
---freeze-embeddings
-```
-**适用场景**：数据量小、词汇表不变
-
-#### 冻结底层
-```bash
---freeze-encoder-layers 2  # 冻结encoder前2层
---freeze-decoder-layers 2  # 冻结decoder前2层
-```
-**适用场景**：任务相似、数据量小
-
-#### 完全微调
-不使用任何冻结参数
-**适用场景**：数据量大、任务差异大
-
-### 3. 学习率选择
-
-| 场景 | 推荐学习率 |
-|------|-----------|
-| 相似任务 | 1e-5 |
-| 不同领域 | 2e-5 ~ 3e-5 |
-| 全新任务 | 3e-5 ~ 5e-5 |
-| 小数据集 | 5e-6 ~ 1e-5 |
-
----
-
-## 📝 数据格式
-
-### 训练数据格式
-
-支持纯文本文件，每行一个样本：
-
-```text
-人工智能是计算机科学的一个分支。
-深度学习是机器学习的一个子领域。
-自然语言处理用于理解和生成人类语言。
-...
-```
-
-### 验证数据格式
-
-与训练数据相同：
-
-```text
-神经网络由多个层组成。
-卷积神经网络常用于图像处理。
-循环神经网络适合处理序列数据。
-...
-```
-
----
-
-## 🎯 最佳实践
-
-### 1. 数据准备
-
-- ✅ 确保数据质量高
-- ✅ 数据应与目标任务相关
-- ✅ 建议至少1000条样本
-- ✅ 准备验证集（10-20%）
-
-### 2. 超参数选择
-
-**小数据集（< 1000样本）：**
-```bash
---epochs 10 \
---batch-size 4 \
---learning-rate 1e-5 \
---freeze-embeddings \
---freeze-encoder-layers 2
-```
-
-**中等数据集（1000-10000样本）：**
-```bash
---epochs 5 \
---batch-size 8 \
---learning-rate 2e-5 \
---freeze-embeddings
-```
-
-**大数据集（> 10000样本）：**
-```bash
---epochs 3 \
---batch-size 16 \
---learning-rate 3e-5
-```
-
-### 3. 监控训练
-
-观察以下指标：
-- 训练损失是否下降
-- 验证损失是否下降
-- 生成样本质量
-- 是否出现过拟合
-
-### 4. 防止过拟合
-
-- 使用验证集和早停
-- 冻结底层
-- 使用较小的学习率
-- 增加数据增强
-
----
-
-## 📊 效果评估
-
-### 自动评估
-
-微调过程中会：
-1. 定期在验证集上评估
-2. 生成样本文本
-3. 计算质量评分
-4. 保存最佳模型
-
-### 使用微调后的模型
-
-```bash
-# 评估微调后的模型
-python -m apt_model evaluate --model-path apt_model_finetuned
-
-# 与微调后的模型聊天
-python -m apt_model chat --model-path apt_model_finetuned
-```
-
----
-
-## 🔬 代码示例
-
-### Python API 使用
+## Python
 
 ```python
-from apt_model.training.finetuner import fine_tune_model
+from apt.trainops.engine.finetuner import FineTuner, fine_tune_model
 
-# 基础微调
-model, tokenizer, config = fine_tune_model(
-    pretrained_model_path="apt_model",
-    train_data_path="finetune_data.txt",
-    epochs=5,
-    learning_rate=1e-5,
-    save_path="apt_model_finetuned"
-)
+ckpt = fine_tune_model("apt.pt", "book.md,chat.json*4", epochs=3, batch_size=8,
+                       learning_rate=5e-5, text_ratio=0.5, save_path="ft_out")
 
-# 高级微调
-model, tokenizer, config = fine_tune_model(
-    pretrained_model_path="apt_model",
-    train_data_path="train.txt",
-    val_data_path="val.txt",
-    epochs=5,
-    batch_size=8,
-    learning_rate=2e-5,
-    freeze_embeddings=True,
-    freeze_encoder_layers=2,
-    freeze_decoder_layers=2,
-    save_path="apt_model_finetuned",
-    early_stopping_patience=3,
-    eval_steps=100
-)
+ft = FineTuner("apt.pt")                       # 读 model_config, 找分词器
+print(ft.fine_tune("book.md", epochs=1, dry_run=True))   # 只看将要执行的 quickcook 命令和换算出的步数
+ckpt = ft.fine_tune(sft_data="chat.json", text_path="corpus/", max_steps=2000,
+                    extra_args=["--dataloader-num-workers", "2"])   # extra_args 原样传给 quickcook
 ```
 
-### 自定义微调
+`fine_tune` 返回最终检查点路径。数据路径可以是相对路径，会被转成绝对路径。需要 quickcook 的其他功能时 (协变、`--torch-compile` 等)，通过 `extra_args` 传入。
 
-```python
-from apt_model.training.finetuner import FineTuner
+## 经验 (2026-12, 86M 的 APT)
 
-# 创建微调器
-finetuner = FineTuner("apt_model")
-
-# 自定义冻结策略
-finetuner.freeze_layers(
-    freeze_embeddings=True,
-    freeze_encoder_layers=3,
-    freeze_decoder_layers=3
-)
-
-# 执行微调
-model, tokenizer, config = finetuner.fine_tune(
-    train_data_path="train.txt",
-    val_data_path="val.txt",
-    epochs=5,
-    batch_size=8,
-    learning_rate=2e-5,
-    save_path="apt_model_custom"
-)
-```
-
----
-
-## ⚠️ 常见问题
-
-### Q: 微调需要多长时间？
-A: 取决于数据量和硬件：
-- 1000样本，5轮：约30分钟（GPU）
-- 10000样本，5轮：约3小时（GPU）
-- 100000样本，5轮：约24小时（GPU）
-
-### Q: 显存不足怎么办？
-A:
-1. 减小batch size：`--batch-size 4`
-2. 冻结更多层：`--freeze-encoder-layers 4`
-3. 减小数据量：`--max-samples 5000`
-
-### Q: 如何判断微调是否成功？
-A: 观察以下指标：
-- 训练损失稳定下降
-- 验证损失下降（不上升）
-- 生成样本质量提升
-- 任务性能提升
-
-### Q: 微调后效果不好怎么办？
-A:
-1. 增加训练数据
-2. 调整学习率
-3. 增加训练轮数
-4. 减少冻结的层数
-5. 检查数据质量
-
-### Q: 如何继续微调已微调的模型？
-A:
-```bash
-python -m apt_model fine-tune \
-  --model-path apt_model_finetuned \  # 使用已微调的模型
-  --data-path new_data.txt \
-  --save-path apt_model_finetuned_v2
-```
-
----
-
-## 🛠️ 模块化设计优势
-
-本微调模块完全基于现有组件：
-
-```python
-# 复用的模块
-from apt_model.training.checkpoint import load_model, save_model     # 加载保存
-from apt_model.data.external_data import load_external_data         # 数据加载
-from apt_model.generation.generator import generate_natural_text    # 生成
-from apt_model.generation.evaluator import evaluate_text_quality    # 评估
-from apt_model.utils import get_device, set_seed                    # 工具
-```
-
-**好处**：
-- ✅ 代码复用，减少工作量
-- ✅ 统一接口，易于维护
-- ✅ 质量保证，久经考验
-- ✅ 扩展方便，模块化设计
-
----
-
-## 📚 参考资料
-
-- [APT模型训练指南](./README.md)
-- [Optuna超参数优化](./OPTUNA_GUIDE.md)
-- [Debug模式使用](./apt_model/config/settings_manager.py)
-
----
-
-## 🎓 示例脚本
-
-### 示例1：快速微调
-```bash
-#!/bin/bash
-# quick_finetune.sh
-
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path finetune_data.txt \
-  --epochs 3 \
-  --learning-rate 2e-5 \
-  --save-path apt_model_quick
-```
-
-### 示例2：完整微调
-```bash
-#!/bin/bash
-# full_finetune.sh
-
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path train.txt \
-  --val-data-path val.txt \
-  --epochs 5 \
-  --batch-size 8 \
-  --learning-rate 1e-5 \
-  --freeze-embeddings \
-  --freeze-encoder-layers 2 \
-  --early-stopping-patience 3 \
-  --eval-steps 100 \
-  --save-steps 500 \
-  --save-path apt_model_full
-```
-
-### 示例3：参数高效微调
-```bash
-#!/bin/bash
-# efficient_finetune.sh
-
-python -m apt_model fine-tune \
-  --model-path apt_model \
-  --data-path small_dataset.txt \
-  --epochs 10 \
-  --batch-size 4 \
-  --learning-rate 1e-5 \
-  --freeze-embeddings \
-  --freeze-encoder-layers 4 \
-  --freeze-decoder-layers 4 \
-  --save-path apt_model_efficient
-```
-
----
-
-**Happy Fine-tuning! 🎯**
+- **只用原文续训会冲掉对话能力**：用《430理论》原文从 b430 续训 3000 步后，自我认知从 6/8 掉到 1/8。要保住对话能力，就混入对话回放 (`--text-ratio 0.5`)。
+- **背不下整本书**：原文加回放、全书过 42 遍之后，依然一处原文都背不出来。小模型想答出书里的内容，更可行的是把书改写成短问答做 SFT，或者推理时检索原文放进上下文。
+- 详细数字见 [APT_TRAINING_STAGES.md](APT_TRAINING_STAGES.md) 的"本地纯文本继续预训练"一节。
