@@ -95,7 +95,9 @@ class CovariantLinks(nn.Module):
         return c
 
     def mix(self, i: int, hs: List[torch.Tensor], c: torch.Tensor) -> torch.Tensor:
-        src = self.active[i]
+        # 反思探针时把关闭的来源 (mask=0, c=0) 也接进计算图: 输出不变 (0·h_j), 但 ∂L/∂c[i,j] = Σ<∂L/∂x_i, h_j>
+        # 不再恒为 0, "开启连接" 才有依据。训练前向只走活跃来源, 不多算。
+        src = list(range(i + 1)) if self._capture else self.active[i]
         out = c[i, src[0]].to(hs[src[0]].dtype) * hs[src[0]]
         for j in src[1:]:
             out = out + c[i, j].to(hs[j].dtype) * hs[j]
@@ -363,6 +365,7 @@ class CovarianceConfig:
     prune_coef: float = 0.02       # 非对角连接 |c| 与 |c·∂L/∂c| 都很小时关闭
     auto_off_ratio: float = 0.01   # 自生成分支重要度 < 本层注意力重要度 × 此值时关闭
     tabu_reflections: int = 3      # 被回退的改动在之后多少次反思内不再提出
+    min_history: int = 3           # 当前结构下至少有几次反思的探针损失才提改动 (复评的预期要靠这段趋势外推)
     upcycle: bool = True           # 允许把 dense FFN 拆成专家
     seed: int = 430
 
@@ -707,9 +710,16 @@ class _Pending:
     review_at: int
     loss_before: float
     loss_after: float
-    expected_slope: float
+    tau: float                     # 改动时的累计学习率 Στ
+    trend: Tuple[float, float]     # 改动前趋势: (∂L/∂τ, ∂L/∂lnτ), 见 _trend
     undo: Callable[[], None]
     extended: bool = False
+
+
+def _lin_slope(xs: List[float], ys: List[float]) -> float:
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    den = sum((x - mx) ** 2 for x in xs)
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den if den else 0.0
 
 
 class CovarianceController:
@@ -725,7 +735,8 @@ class CovarianceController:
         self.reflector = Reflector()
         self.operator = CovarianceOperator(cfg)
         self.probes: List[Dict[str, torch.Tensor]] = []
-        self.history: List[Tuple[int, float]] = []   # (step, 探针损失), 只在没有挂起改动时记录
+        self.history: List[Tuple[int, float, float]] = []   # (step, 累计学习率 τ, 探针损失), 当前结构下的反思
+        self.tau = 0.0                                       # 累计学习率 τ = Σ lr (每个优化器步累加)
         self.pending: Optional[_Pending] = None
         self.tabu: Dict[str, int] = {}               # change.key → 解禁的反思序号
         self.n_reflect = 0
@@ -758,19 +769,30 @@ class CovarianceController:
                                    "step": self.pending.step, "review_at": self.pending.review_at}
             self.on_structure_change(spec)
 
-    def _slope(self) -> float:
-        """不做改动时探针损失的预期变化率 (最近 3 次的线性拟合, 上升视为 0)"""
+    def _trend(self) -> Tuple[float, float]:
+        """不做改动时探针损失的趋势: 用当前结构最近 3 次反思, 分别对 τ 和 ln τ 做线性拟合 (上升视为 0)。
+
+        τ = 累计学习率。按步数直线外推忽略了学习率衰减和损失越降越慢, 会系统性地高估 "不改结构时" 的下降,
+        使复评偏向回退 (B200 stage1 回测: 预测 500 步后的偏差 +0.12 nats)。对 τ 线性仍不计减速, 偏乐观;
+        对 ln τ 线性减速过快, 偏悲观; 复评取两者的中点 (同一回测偏差 −0.002, RMSE 0.06)。
+        """
         h = self.history[-3:]
         if len(h) < 2:
-            return 0.0
-        xs = [s for s, _ in h]
-        ys = [l for _, l in h]
-        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
-        den = sum((x - mx) ** 2 for x in xs)
-        return min(0.0, sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den) if den else 0.0
+            return 0.0, 0.0
+        ys = [l for _, _, l in h]
+        return (min(0.0, _lin_slope([t for _, t, _ in h], ys)),
+                min(0.0, _lin_slope([math.log(max(t, 1e-12)) for _, t, _ in h], ys)))
+
+    def _expected(self, p: "_Pending") -> Tuple[float, float, float]:
+        """不改结构时, 此刻探针损失的预期: (中点, 对 τ 线性外推, 对 ln τ 线性外推)"""
+        b_tau, b_ln = p.trend
+        e_tau = p.loss_before + b_tau * (self.tau - p.tau)
+        e_ln = p.loss_before + b_ln * (math.log(max(self.tau, 1e-12)) - math.log(max(p.tau, 1e-12)))
+        return 0.5 * (e_tau + e_ln), e_tau, e_ln
 
     # ---- 主入口: 每个优化器步之后调用 ----
     def on_step(self, step: int, optimizer: torch.optim.Optimizer) -> None:
+        self.tau += float(optimizer.param_groups[0]["lr"])
         if not self.probes:
             return
         if self.pending is not None:
@@ -784,13 +806,13 @@ class CovarianceController:
     def _reflect_and_act(self, step: int, optimizer) -> None:
         self.n_reflect += 1
         ev = self.reflector.reflect(self.model, self.probes, self.device)
-        self.history.append((step, ev["loss"]))
+        self.history.append((step, self.tau, ev["loss"]))
         intra = self.operator.intra(self.model, ev)
         self._log({"event": "reflect", "step": step, "loss": ev["loss"], "evidence": ev, "intra": intra})
         if intra:
             self._log({"event": "intra", "step": step, "level": "intra", "changes": intra})
             self._structure_changed()
-        if step < self.cfg.warmup_steps:
+        if step < self.cfg.warmup_steps or len(self.history) < self.cfg.min_history:
             return
         for ch in self.operator.propose(self.model, ev):
             if self.tabu.get(ch.key, 0) > self.n_reflect:
@@ -818,23 +840,24 @@ class CovarianceController:
         rec["decision"] = "pending"
         self._log(rec)
         self.pending = _Pending(ch, step, step + self.cfg.review_steps, loss_before, loss_after,
-                                self._slope(), undo)
+                                self.tau, self._trend(), undo)
         self._structure_changed()
 
     def _review(self, step: int, optimizer) -> None:
         p = self.pending
         loss_now = probe_loss(self.model, self.probes, self.device)
-        expected = p.loss_before + p.expected_slope * (step - p.step)
+        expected, e_tau, e_ln = self._expected(p)
         required = self.cfg.cost_coef * max(p.change.cost, 0.0)
         margin = loss_now - (expected - required)
         rec = {"event": "review", "step": step, "op": p.change.op, "target": list(p.change.target),
                "loss_before": p.loss_before, "loss_now": loss_now, "expected": expected,
+               "expected_tau": e_tau, "expected_ln_tau": e_ln, "trend": list(p.trend),
                "required_gain": required, "margin": margin}
         if margin <= 0:
             rec["decision"] = "accept"
             self.pending = None
             self._structure_changed()
-            self.history = [(step, loss_now)]  # 结构变了, 趋势从新结构重新估计
+            self.history = [(step, self.tau, loss_now)]  # 结构变了, 趋势从新结构重新估计
         elif margin <= self.cfg.review_tol and not p.extended:
             rec["decision"] = "extend"
             p.extended = True
@@ -847,7 +870,7 @@ class CovarianceController:
             self.tabu[p.change.key] = self.n_reflect + self.cfg.tabu_reflections + 1
             rec["decision"] = "rollback"
             rec["loss_after_rollback"] = probe_loss(self.model, self.probes, self.device)
-            self.history = [(step, rec["loss_after_rollback"])]
+            self.history = [(step, self.tau, rec["loss_after_rollback"])]
         self._log(rec)
 
     # ---- 执行一个改动, 返回撤销函数 ----

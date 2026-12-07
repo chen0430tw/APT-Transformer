@@ -101,6 +101,26 @@ def test_link_on_preserves_function_and_gets_grad():
     assert links.active[2] == [2]
 
 
+def test_closed_links_get_probe_gradient_and_propose_link_on():
+    """真实反思 → propose 的整条链: 关闭连接在探针里有梯度, 探针前向输出不变, propose 能给出 link_on"""
+    from apt.model.layers.covariance import CovarianceOperator, _probe_mode
+    m = _model()
+    ids = _batch()["input_ids"]
+    links = enable_links(m)
+    ref = _logits(m, ids)
+    with _probe_mode(m):
+        assert torch.equal(_logits(m, ids), ref)       # 关闭的来源以 c=0 接入, 函数不变
+    ev = Reflector().reflect(m, [_batch(1), _batch(2)], CPU)
+    props = CovarianceOperator(CovarianceConfig(enable_ratio=0.0)).propose(m, ev)
+    on = [p for p in props if p.op == "link_on"]
+    assert on, [p.op for p in props]
+    r, c = on[0].target
+    assert c < r and ev["link_mask"][r][c] == 0
+    assert abs(ev["link_g"][r][c]) == max(abs(ev["link_g"][i][j]) for i in range(L + 1) for j in range(i))
+    links.enable(r, c)
+    assert torch.equal(_logits(m, ids), ref)
+
+
 # ---------------------------------------------------------------- B: 边界操作
 
 def test_upcycle_split_merge_prune():
@@ -242,6 +262,10 @@ def test_reflect_evidence_and_probe_mode_restores_state():
     assert abs(sum(st["share"]) - 1) < 1e-5 and 0 <= st["load_entropy"] <= 1 + 1e-6
     assert len(st["sim"]) == 2 and st["sim"][0][1] > 0.99   # 刚升级的两个专家几乎相同
     assert len(ev["link_g"]) == L + 1 and ev["link_g"][L][L] != 0
+    # 关闭的连接也要有梯度 (否则 propose 的 "开启连接" 永远不会触发); 上三角 (读未来层) 仍为 0
+    assert all(ev["link_g"][r][c] != 0 for r in range(L + 1) for c in range(r))
+    assert all(ev["link_g"][r][c] == 0 for r in range(L + 1) for c in range(r + 1, L + 1))
+    assert ev["link_mask"][2][0] == 0 and ev["link_c"][2][0] == 0
     for layer in m.decoder_layers:
         assert layer.self_attn._cov_auto is None and not layer.self_attn._cov_capture
     assert m.covariant_links.last_c is None
@@ -262,6 +286,7 @@ def _train_loop(m, ctrl, opt, steps, start=0):
 
 
 def _controller(tmp_path, m, **kw):
+    kw.setdefault("min_history", 1)   # 这些测试要在第一次反思就提改动
     cfg = CovarianceConfig(interval=2, warmup_steps=0, probe_batches=2, review_steps=2, **kw)
     opt = torch.optim.AdamW(_trainable(m), lr=1e-3)
     ctrl = CovarianceController(m, cfg, str(tmp_path), group_for=lambda n: 0, device=CPU)
@@ -356,3 +381,38 @@ def test_optimizer_state_roundtrip_after_structure_change():
             assert torch.equal(a["exp_avg"], b["exp_avg"]) and torch.equal(a["exp_avg_sq"], b["exp_avg_sq"]), n
             hit += 1
     assert hit > 0
+
+
+def test_controller_waits_for_min_history(tmp_path):
+    """当前结构下反思不到 min_history 次时不提改动 (复评的预期要有趋势可外推); τ 每步累加学习率"""
+    m = _model()
+    enable_links(m)
+    ctrl, opt = _controller(tmp_path, m, min_history=3)
+    calls = []
+    ctrl.operator.propose = lambda model, ev: calls.append(1) or []
+    _train_loop(m, ctrl, opt, 4)                  # 反思 2 次 (step 2, 4)
+    assert not calls and len(ctrl.history) == 2
+    _train_loop(m, ctrl, opt, 2, start=4)         # 第 3 次反思 (step 6) 才提
+    assert calls == [1]
+    assert abs(ctrl.tau - 6 * 1e-3) < 1e-12
+    assert [round(t, 6) for _, t, _ in ctrl.history] == [0.002, 0.004, 0.006]
+
+
+def test_review_expectation_tau_and_ln_tau(tmp_path):
+    """复评的预期 = 对 τ 线性外推与对 ln τ 线性外推的中点; 损失上升的趋势按 0 计"""
+    from apt.model.layers.covariance import _Pending
+    m = _model()
+    ctrl, _ = _controller(tmp_path, m)
+    # L = 5 − 0.5·ln τ 的三个点: 对 ln τ 斜率 −0.5, 对 τ 斜率为这三点的最小二乘
+    ctrl.history = [(s, t, 5 - 0.5 * math.log(t)) for s, t in ((100, 0.1), (200, 0.2), (300, 0.4))]
+    b_tau, b_ln = ctrl._trend()
+    assert abs(b_ln + 0.5) < 1e-9 and b_tau < 0
+    p = _Pending(Change("inter", "link_on", (2, 0), "t", True, 0.0), 300, 400,
+                 ctrl.history[-1][2], ctrl.history[-1][2], 0.4, (b_tau, b_ln), lambda: None)
+    ctrl.tau = 0.8
+    mid, e_tau, e_ln = ctrl._expected(p)
+    assert abs(e_ln - (5 - 0.5 * math.log(0.8))) < 1e-9          # ln τ 模型在自己的曲线上外推准确
+    assert abs(e_tau - (p.loss_before + b_tau * 0.4)) < 1e-9
+    assert e_tau < e_ln and abs(mid - (e_tau + e_ln) / 2) < 1e-12  # 对 τ 线性不计减速, 预期下降更多
+    ctrl.history = [(100, 0.1, 3.0), (200, 0.2, 3.1), (300, 0.3, 3.2)]
+    assert ctrl._trend() == (0.0, 0.0)

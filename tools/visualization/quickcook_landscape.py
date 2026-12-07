@@ -124,6 +124,9 @@ def compute(args) -> Dict:
     mc = final["model_config"]
     model = create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"],
                          mc["num_layers"], mc["max_seq_len"]).to(device)
+    if mc.get("covariance_structure"):   # 协变改过结构的检查点: 先改造再加载
+        from apt.model.layers.covariance import apply_structure
+        apply_structure(model, mc["covariance_structure"])
     model.load_state_dict(final["model_state_dict"])
     model.eval()
     params = [p for p in model.parameters() if p.requires_grad]

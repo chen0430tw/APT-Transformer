@@ -56,3 +56,36 @@ def test_load_compiled_quickcook_checkpoint(tmp_path):
     assert (tokenizer.pad_token_id, tokenizer.bos_token_id, tokenizer.eos_token_id) == (0, 2, 3)
     ids = tokenizer.encode("你是谁？")
     assert ids and tokenizer.decode(ids).replace(" ", "") == "你是谁？"
+
+
+def test_load_covariant_quickcook_checkpoint(tmp_path):
+    """协变改过结构 (层间连接 + 第 0 层 FFN 升级成 MoE + 关掉一层自生成) 的检查点, load_model 要先按
+    model_config["covariance_structure"] 改造再严格加载; 不改造时 covariant_links / experts 的键对不上"""
+    from apt.model.layers.covariance import enable_links, get_structure, upcycle_dense
+    from apt.trainops.scripts.pretrain_quickcook import AdaptiveBPETokenizer, create_model
+    corpus = ["协变把自生成整合进结构。", "the quick brown fox"] * 50
+    AdaptiveBPETokenizer.train_from_iterator(iter(corpus), vocab_size=300, show_progress=False).save(
+        str(tmp_path / "tokenizer_300.json"))
+
+    torch.manual_seed(0)
+    src = create_model(**CFG)
+    links = enable_links(src)
+    links.enable(1, 0)
+    with torch.no_grad():
+        links.coef[1, 0] = 0.3
+    src.decoder_layers[0].ffn = upcycle_dense(src.decoder_layers[0].ffn, 1.0, torch.Generator().manual_seed(0))
+    src.decoder_layers[1].self_attn.use_autopoietic = False
+    src.eval()
+    cfg = dict(CFG, covariance_structure=get_structure(src))
+    ck = tmp_path / "checkpoint_step_9.pt"
+    torch.save({"model_state_dict": {"_orig_mod." + k: v for k, v in src.state_dict().items()},
+                "model_config": cfg, "global_step": 9}, ck)
+
+    model, _, _ = load_model(str(ck), device="cpu")
+    model.eval()
+    assert get_structure(model) == cfg["covariance_structure"]
+    for k, v in src.state_dict().items():
+        assert torch.equal(model.state_dict()[k], v), k
+    ids = torch.randint(4, 300, (1, 16))
+    with torch.no_grad():
+        assert torch.allclose(model(ids), src(ids), atol=1e-5)

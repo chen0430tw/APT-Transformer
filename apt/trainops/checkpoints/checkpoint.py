@@ -377,6 +377,13 @@ def _load_quickcook_checkpoint(checkpoint, path, device):
         max_seq_len=max_seq_len,
     )
 
+    # 协变训练改过结构 (层间连接 / FFN→MoE / 专家增减) 时, 先按记录的结构改造, 否则权重形状对不上
+    cov_spec = model_config.get("covariance_structure")
+    if cov_spec:
+        from apt.model.layers.covariance import apply_structure
+        apply_structure(model, cov_spec)
+        logger.info(f"QuickCook checkpoint 带协变结构, 已按其改造模型: {cov_spec}")
+
     # 加载权重
     model.load_state_dict(strip_wrapper_prefixes(checkpoint["model_state_dict"]))
     model = model.to(device)
