@@ -261,7 +261,9 @@ ft430 问 "你到底是谁呀？" 答 `人工智能，如人工智能，并减�
 **3D 地形** (`tools/visualization/quickcook_landscape_live.py`，各阶段终点按累计步数串成轨迹，探针为现采 C4 / FineWeb / HLBD)：
 - 终点 loss：stage1 3.52、stage2 3.44、stage3 **2.85**、extra 3.53、extra_zh 3.75。
 - 每个终点的随机方向切面都是 "一侧陡壁、一侧缓坡" 的不对称碗。
-- 词嵌入 (与输出层共享) 的范数在 stage1 结束时是 576。
+- 词嵌入 (与输出层共享) 的 L2 范数：stage1 结束时 588，ft430 结束时 630 (+7%)。
+  逐层看，后续阶段主要是词嵌入和前几层在变大 (第 0 层 attn / ffn +3 ~ 4%)，第 12 层基本不变，第 23 层 attn 反而 -4%；全部权重没有 NaN / Inf。
+  数值用 `tensorearch inspect <ckpt>.pt` (float64 累加) 算出。torch 的 float32 `.norm()` 在 1.34 亿元素上偏小约 2%，曾误记为 576。
 
 **原因判断 (未验证)**：
 - 主要怀疑 stage1 的 3e-4 对 1B 太高：每步只有 3.3 万 token，模型又没有 qk-norm，前期学得快、后期慢慢发散。
