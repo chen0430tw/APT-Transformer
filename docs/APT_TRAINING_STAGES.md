@@ -272,9 +272,12 @@ ft430 问 "你到底是谁呀？" 答 `人工智能，如人工智能，并减�
 与训练并行跑地形工具时，要留出训练峰值 (约 116GB) 加工具缓存 (每个检查点 4GB 扁平向量) 的余量，最好在阶段切换前停掉工具。
 
 **留存**：
-- 本地 `.temp/checkpoints/run1b/stage1_step50000.pt` (4.17GB，sha256 `56cd0df7…`)。
-- `run1b_logs.tgz`：各阶段日志、评估原文、协变日志、地形数据、两个流水线脚本。
-- 其余阶段检查点没有下载。
+- 本地 `.temp/checkpoints/run1b/` 下：
+  - `stage1_step50000.pt`：4.17GB，sha256 `56cd0df7…`，供诊断。
+  - `ft430_step3000.pt`：最终模型，4.17GB，sha256 `ba041c06…`。
+  - `run1b_logs.tgz`：各阶段日志、评估原文、协变日志、地形数据、两个流水线脚本。
+- 其余阶段 (stage2 ~ sft) 的检查点没有下载。
+- 对话：`.temp/run1b/chat_1b.py <tokenizer.json> <ckpt.pt>`，命令与 §3.1 的 chat_apt 相同，改用 `create_model_from_config` 建模。
 
 ## 4. 用 quickcook 跑: `--stage`
 
