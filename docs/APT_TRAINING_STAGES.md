@@ -216,6 +216,66 @@ extra 两边都和 stage3 一样接近 0 (频移 0.4% / 0.7%)，表里略去。\
 `.temp/checkpoints/runcov/sha256_remote.txt`。分词器同 §3 (`tokenizer.json`)。评估原始输出和 `pipeline.log` 在 `.temp/runcov_evals/`。
 这些检查点带协变结构，`load_model` 和 quickcook `--resume` 都会先按 `model_config["covariance_structure"]` 恢复结构再加载权重。
 
+### 3.2 1B 协变一条龙 (2026-12-07 ~ 08, vast.ai B200) —— 失败
+
+把 §3.1 的配方放大到 1B，从零跑整条线。**结论：失败，所有阶段所有评估都是 0%，生成从没成句。**
+
+**配置**：
+- 尺寸：d2048 × 24 层 × 16 头，只建 decoder-only 用到的权重 (§4 `decoder_only_weights`)，共 1,041,468,521 参数 (词表 134M + 每层 37.8M)。
+- 序列 1024、batch 32、梯度累积 1，每步 32768 token (57M 的 2 倍)。各阶段步数减半，总 token 与 57M 相同 (约 4.1B)。
+- 学习率按宽度 ×4 减半：stage1 3e-4；stage2 ~ extra_zh 1e-4；think 5e-5；sft 2.5e-5；微调 5e-5。
+- 协变 `--covariance --cov-no-upcycle --cov-probe-micro-batch 8`：开连接，不做 FFN 升级，反思分 8 条一批 (整批反思峰值 181GB，分批后 107GB)。
+- 吞吐 1.75 step/s ≈ 5.4 万 token/s，显存 103 ~ 116GB，全程约 25 小时。
+- 脚本：`.temp/run1b/run_1b.sh`。
+
+**训练过程** (训练 CE 为每 4000 步平均；探针 = 协变的固定 4 批)：
+
+| 阶段 | 步数 | 训练 CE | 探针 loss | 协变改动 / 接受 |
+|---|---|---|---|---|
+| stage1 | 50k | 7.57 → **4.38 (8k ~ 12k 最低)** → 5.55 (结束) | 9.28 → **4.77 (8k)** → 6.04 | 14 / 7 |
+| stage2 | 10k | 5.4 → 4.7 | 5.34 → 4.94 | 3 / 2 |
+| stage3 | 15k | 6.9 → 4.9 | 6.56 → 5.52 | 4 / 1 |
+| extra | 15k | 6.0 ~ 6.6，不降 | 6.46 → 6.60 | 5 / 2 |
+| extra_zh | 15k | 8.4 → 6.5 | 8.07 → 7.04 | 5 / 1 |
+| think | 15k | — | 6.27 → 6.07 | 5 / 3 |
+| sft | 3k | — | 7.67 → 7.44 | 1 / 0 |
+| 微调 (ft430) | 3k | — | — | 1 / 0 |
+
+- stage1 前 9k 步学得比 57M 快 (57M 50k 步训练 CE 才 5.08)，之后掉头上升；学习率退火到 0 也没回来。探针是固定数据，所以是模型变差，不是数据变难。
+- 57M 那条 stage1 (§3.1) 探针 loss 6.91 → 4.01 一路单调下降。
+- stage1 接受的协变改动全是连到输出行 (第 24 行) 的连接 (来自 h0 / h1 / h9 / h12 / h21 ~ h23)；57M 主要连在前几层的输入。loss 在 9k ~ 11k 开始回升，早于第 11k 步把 h0 连到输出，不像是起因。
+
+**评估** (§5 的全套，每个阶段做完都跑)：知识、反转、频移、联想、430、对话，**全部 0%**。生成样子：
+
+| 阶段 | "The longest river in Africa is" | "中国最长的河流是" |
+|---|---|---|
+| stage3 | `the the the the …` | `、、、、、、…` |
+| extra | `the the the the …` | `而而而而而…` |
+| think | `the United States。` / `the world of the world of …` | `序，，，，，…` |
+| sft | `a` / `the world of the world of …` | `、、、、、、…` |
+| ft430 | `ai,` / `the world of the world of …` | `、、、、、、…` |
+
+ft430 问 "你到底是谁呀？" 答 `人工智能，如人工智能，并减少，在在在医疗…`，问 "中国的首都是哪里？" 答 `人工智能`。
+自我认知 0/18；430 定义 F1 0.007 / 0.003，编号写对 0。
+
+**3D 地形** (`tools/visualization/quickcook_landscape_live.py`，各阶段终点按累计步数串成轨迹，探针为现采 C4 / FineWeb / HLBD)：
+- 终点 loss：stage1 3.52、stage2 3.44、stage3 **2.85**、extra 3.53、extra_zh 3.75。
+- 每个终点的随机方向切面都是 "一侧陡壁、一侧缓坡" 的不对称碗。
+- 词嵌入 (与输出层共享) 的范数在 stage1 结束时是 576。
+
+**原因判断 (未验证)**：
+- 主要怀疑 stage1 的 3e-4 对 1B 太高：每步只有 3.3 万 token，模型又没有 qk-norm，前期学得快、后期慢慢发散。
+- 另一个疑点是共享的词嵌入 / 输出层范数涨得太大，logits 过大，模型只会挑高频 token。
+- 下一步：先拿 stage1 检查点量 logits 的数值范围；再从零用 1e-4 或 1.5e-4 跑 5k ~ 10k 步对照，看 loss 还会不会掉头。
+
+**事故**：think 第一次启动时 OOM，因为与训练并行的地形工具占了 80GB；流水线停了 1 小时 40 分，之后从 extra_zh 终点重跑 think (`.temp/run1b/` 下的 `run_1b_think.sh`)。
+与训练并行跑地形工具时，要留出训练峰值 (约 116GB) 加工具缓存 (每个检查点 4GB 扁平向量) 的余量，最好在阶段切换前停掉工具。
+
+**留存**：
+- 本地 `.temp/checkpoints/run1b/stage1_step50000.pt` (4.17GB，sha256 `56cd0df7…`)。
+- `run1b_logs.tgz`：各阶段日志、评估原文、协变日志、地形数据、两个流水线脚本。
+- 其余阶段检查点没有下载。
+
 ## 4. 用 quickcook 跑: `--stage`
 
 命令行里显式给出的参数优先, 预设不会覆盖 (例如 `--stage think --lr 5e-5` 用 5e-5)。启动时会打印实际用了哪些预设值。
