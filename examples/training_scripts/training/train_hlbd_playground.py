@@ -9,7 +9,7 @@ HLBD Playground训练脚本
 - 🎢 Playground Theory (CosineAnnealingWarmRestarts)
 - 🚀 RTX 3070优化 (混合精度 + 梯度累积)
 - 🏷️  支持动态标签 ([EMOJI], [EN], [PY], [JP], [KR], [PHRASE])
-- 🔧 DBC-DAC梯度稳定
+- 🔧 DBC-DAC梯度稳定（可选，默认关闭）
 - 📊 实时可视化支持
 - 🎲 数据稀释学 - 自动打散混合，防止模式坍缩
 
@@ -38,17 +38,18 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
-from torch.cuda.amp import autocast, GradScaler
 from tqdm import tqdm
 
 # ============================================================================
 # 修复路径问题：添加项目根目录到sys.path
 # ============================================================================
-# 获取当前脚本所在目录的父目录（即项目根目录）
-PROJECT_ROOT = Path(__file__).parent.parent.absolute()
+# 本脚本位于 examples/training_scripts/training/，项目根目录是上 3 级
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from apt.apt_model.modeling.apt_model import APTModel, APTModelConfiguration
+# apt.apt_model.* 旧路径已迁移到 apt.model.architectures
+from apt.model.architectures.apt_model import APTModel, APTModelConfiguration
+from apt.trainops.eval.loss_landscape import LossLandscapeProbe
 
 
 # ============================================================================
@@ -361,8 +362,13 @@ class PlaygroundConfig:
     T_0 = 10  # Cosine重启周期
     T_mult = 2
 
-    # DBC-DAC
-    use_dbc_dac = True
+    # DBC-DAC：默认关闭。只保留约 10% 秩的梯度，没有测到收益；防梯度爆炸靠 max_grad_norm
+    use_dbc_dac = False
+
+    # Loss 地形探针（真实采样，供 tools/visualization/visualize_training.py 绘制 3D 地形）
+    landscape_interval = 5      # 每 N 个 epoch 采样一次，0 = 关闭
+    landscape_resolution = 15   # 网格边长（奇数），开销 = resolution² 次前向
+    landscape_span = 1.5        # α, β ∈ [-span, span]
 
 
 # ============================================================================
@@ -406,7 +412,7 @@ class HLBDPlaygroundTrainer:
         )
 
         # 混合精度
-        self.scaler = GradScaler() if config.mixed_precision else None
+        self.scaler = torch.amp.GradScaler('cuda') if config.mixed_precision else None
 
         # 损失函数
         self.criterion = nn.CrossEntropyLoss(ignore_index=-100)
@@ -416,6 +422,40 @@ class HLBDPlaygroundTrainer:
         self.batch_losses = []  # 实时batch loss用于可视化
         self.grad_norms = []  # 每个epoch的梯度范数
         self.learning_rates = []  # 每个epoch的学习率
+
+        # Loss 地形：固定一个探针 batch（整个训练期间不变，保证各次地形可比）
+        self.loss_landscape = None
+        self.landscape_probe = None
+        if getattr(config, 'landscape_interval', 0) > 0:
+            probe_batch = next(iter(train_loader))
+            probe_batch = {
+                'input_ids': probe_batch['input_ids'].to(device),
+                'labels': probe_batch['labels'].to(device),
+            }
+            self.landscape_probe = LossLandscapeProbe(
+                self.model, self._probe_loss, probe_batch,
+                resolution=config.landscape_resolution,
+                span=config.landscape_span,
+            )
+
+    def _probe_loss(self, model, batch):
+        """地形探针的前向：与训练相同的 autocast 与损失"""
+        with torch.amp.autocast('cuda', enabled=self.config.mixed_precision):
+            logits = model(batch['input_ids'])
+            return self.criterion(logits.view(-1, logits.size(-1)),
+                                  batch['labels'].view(-1))
+
+    def maybe_probe_landscape(self, epoch: int):
+        """按 landscape_interval 采样真实 loss 地形（epoch 从 0 计）"""
+        if self.landscape_probe is None:
+            return
+        interval = self.config.landscape_interval
+        if (epoch + 1) % interval != 0 and epoch != 0:
+            return
+        t0 = time.time()
+        self.loss_landscape = self.landscape_probe.probe(epoch + 1)
+        print(f"   🗺️  Loss 地形采样完成 ({self.landscape_probe.resolution}² 点, "
+              f"{self.loss_landscape['mode']}, {time.time() - t0:.1f}s)")
 
     def train_epoch(self, epoch: int):
         """训练一个epoch（全能仪表盘版）"""
@@ -467,8 +507,9 @@ class HLBDPlaygroundTrainer:
             else:
                 loss.backward()
 
-            # 梯度累积更新
-            if (batch_idx + 1) % self.config.gradient_accumulation_steps == 0:
+            # 梯度累积更新（最后一个 batch 也更新，避免剩余梯度混进下一个 epoch 或丢失）
+            if ((batch_idx + 1) % self.config.gradient_accumulation_steps == 0
+                    or batch_idx + 1 == len(self.train_loader)):
                 if self.scaler:
                     self.scaler.unscale_(self.optimizer)
 
@@ -546,6 +587,13 @@ class HLBDPlaygroundTrainer:
         epoch_time = time.time() - epoch_start
         self.losses.append(avg_loss)
 
+        # Loss 地形采样（不计入 epoch 用时）
+        self.maybe_probe_landscape(epoch)
+
+        # Epoch 结束后立即写一次报告：否则本 epoch 的 loss / 梯度 / 学习率 / 地形
+        # 要等下一个 epoch 的第 0 个 batch 才写出，最后一个 epoch 永远写不出
+        self._save_batch_progress()
+
         return avg_loss, epoch_time
 
     def _save_batch_progress(self):
@@ -583,6 +631,7 @@ class HLBDPlaygroundTrainer:
                 'learning_rates': self.learning_rates,  # 真实学习率（每个epoch）
                 'current_epoch': len(self.losses),
                 'total_batches': len(self.batch_losses),
+                'loss_landscape': self.loss_landscape,  # 真实 loss 地形（None = 未采样）
                 'dataset_stats': self.dataset_stats,
                 'timestamp': time.time()
             }
@@ -590,8 +639,8 @@ class HLBDPlaygroundTrainer:
             with open(report_path, 'w', encoding='utf-8') as f:
                 json.dump(report, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            # 静默失败，不中断训练
-            pass
+            # 不中断训练，但要让人看到
+            tqdm.write(f"⚠️  写入训练报告失败: {e}")
 
     def load_checkpoint(self, checkpoint_path: str):
         """从checkpoint恢复训练"""
@@ -654,7 +703,11 @@ class HLBDPlaygroundTrainer:
             'tokenizer_id_to_char': self.tokenizer.id_to_char,
             'tokenizer_next_id': self.tokenizer.next_id,
             'tokenizer_vocab_size': self.tokenizer.vocab_size,
-            'config': self.config.__dict__,
+            # 模型结构配置：load_model 等加载器按它重建模型
+            'config': self.model.config.to_dict(),
+            # 训练超参：默认值是类属性，不在实例 __dict__ 里，需逐个取
+            'training_config': {k: getattr(self.config, k) for k in dir(self.config)
+                                if not k.startswith('_')},
             'losses': self.losses,
             'grad_norms': self.grad_norms,
             'learning_rates': self.learning_rates,
@@ -701,12 +754,20 @@ def main():
                        help='多个HLBD数据集路径（模块化训练）')
     parser.add_argument('--epochs', type=int, default=100,
                        help='训练轮数')
+    parser.add_argument('--batch-size', type=int, default=PlaygroundConfig.batch_size,
+                       help='批次大小，显存不足时调小 (default: %(default)s)')
     parser.add_argument('--save-dir', type=str, default='hlbd_playground',
                        help='保存目录')
     parser.add_argument('--save-interval', type=int, default=25,
                        help='保存间隔')
     parser.add_argument('--resume', type=str, default=None,
                        help='从checkpoint恢复训练（提供checkpoint文件路径）')
+    parser.add_argument('--landscape-interval', type=int,
+                       default=PlaygroundConfig.landscape_interval,
+                       help='每 N 个 epoch 采样一次真实 Loss 地形，0 = 关闭 (default: %(default)s)')
+    parser.add_argument('--landscape-res', type=int,
+                       default=PlaygroundConfig.landscape_resolution,
+                       help='Loss 地形网格边长，开销 = res² 次前向 (default: %(default)s)')
 
     args = parser.parse_args()
 
@@ -726,13 +787,18 @@ def main():
     # 配置
     config = PlaygroundConfig()
     config.epochs = args.epochs  # 更新epochs
+    config.batch_size = args.batch_size
+    config.landscape_interval = max(args.landscape_interval, 0)
+    config.landscape_resolution = args.landscape_res
 
     # Tokenizer
     print(f"\n🔤 初始化Tokenizer（支持动态标签）...")
     tokenizer = DynamicTagTokenizer(vocab_size=5000)
 
     # 数据集
-    dataset = HLBDPlaygroundDataset(dataset_paths, tokenizer)
+    # 输入和标签各比完整序列少 1 个 token，所以上限是 max_seq_len + 1。
+    # 旧默认值 128 会截断 HLBD Full 约 71% 的样本（日文/韩文和 [EOS] 学不到）
+    dataset = HLBDPlaygroundDataset(dataset_paths, tokenizer, max_len=config.max_seq_len + 1)
 
     # DataLoader
     train_loader = DataLoader(
@@ -754,6 +820,10 @@ def main():
         d_ff=config.d_ff,
         max_seq_len=config.max_seq_len,
         dropout=config.dropout,
+        # 模型默认 bos/eos 是 101/102，与本 tokenizer 不符，生成时会停不下来
+        pad_token_id=tokenizer.pad_token_id,
+        bos_token_id=tokenizer.bos_token_id,
+        eos_token_id=tokenizer.eos_token_id,
         use_dbc_dac=config.use_dbc_dac
     )
     model = APTModel(model_config)
