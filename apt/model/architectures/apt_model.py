@@ -545,7 +545,57 @@ class TopKRouter(nn.Module):
         return balance_loss + z_loss
 
 
-class MoEFFN(nn.Module):
+def _gate_pool(x: torch.Tensor, causal: bool) -> torch.Tensor:
+    """序列级门控的输入: (B,T,D) 沿 T 取均值。
+
+    causal=True:  第 t 个位置只对 0..t 取均值, 返回 (B,T,D)。
+    causal=False: 整段均值, 返回 (B,1,D)。用在因果 LM 里会让前面的位置看到后面的 token (训练时泄漏答案,
+                  生成时没有), 只适合双向 encoder, 以及按这种门控训练出来的旧检查点。
+    """
+    if not causal:
+        return x.mean(dim=1, keepdim=True)
+    # 用 float32 累加: 半精度下长序列的累加和会丢精度
+    n = torch.arange(1, x.size(1) + 1, device=x.device, dtype=torch.float32).view(1, -1, 1)
+    return (x.float().cumsum(dim=1) / n).to(x.dtype)
+
+
+class _CausalGateMixin:
+    """门控方式 (causal_gate) 随权重一起保存, 各条加载路径都不用另外传参。
+
+    权重里有门控参数却没有 causal_gate_flag = 2026-12-11 之前的检查点, 按整段均值训练, 加载后沿用整段均值。
+    """
+    _gate_param: str  # 门控 Linear 的属性名
+
+    def _init_causal_gate(self, causal: bool) -> None:
+        self.causal_gate = bool(causal)  # 前向用 python bool, 不触发 GPU→CPU 同步
+        self.register_buffer("causal_gate_flag", torch.tensor(int(self.causal_gate), dtype=torch.uint8))
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        key = prefix + "causal_gate_flag"
+        if key in destination:
+            destination[key] = torch.full_like(destination[key], int(self.causal_gate))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        key = prefix + "causal_gate_flag"
+        if "causal_gate_flag" in self._buffers:
+            if key not in state_dict and f"{prefix}{self._gate_param}.weight" in state_dict:
+                state_dict[key] = torch.zeros((), dtype=torch.uint8)
+                if self.causal_gate:
+                    warnings.warn("检查点没有 causal_gate_flag, 是按整段均值门控训练的旧模型: 沿用整段均值。"
+                                  "继续训练它时, 前面的位置仍会看到后面的 token, loss 会偏低。")
+            if key in state_dict:
+                self.causal_gate = bool(int(state_dict[key]))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+
+def _sync_gate_config(model, _incompatible_keys) -> None:
+    """load_state_dict 之后让 config 与实际门控方式一致"""
+    if len(model.decoder_layers):
+        model.config.autopoietic_gate = "causal" if model.decoder_layers[0].self_attn.causal_gate else "mean"
+
+
+class MoEFFN(_CausalGateMixin, nn.Module):
     """MoE-Ready FFN：支持 Dense / MoE 可切换的前馈网络
 
     当 use_moe=False 时退化为普通 Dense FFN (aux_loss=0)。
@@ -555,10 +605,14 @@ class MoEFFN(nn.Module):
       - 可选 shared_expert（always-on 的 dense 专家当底盘）
       - forward 返回 (output, aux_loss)
 
+    causal_gate: shared_expert 的融合门控只看当前位置及之前 (见 _gate_pool)
+
     后端策略（可扩展）:
       - 默认: 纯 PyTorch loop dispatch (兼容性最好)
       - 可选: megablocks / scattermoe / tutel (安装后自动启用)
     """
+
+    _gate_param = "shared_gate"
 
     def __init__(
         self,
@@ -574,6 +628,7 @@ class MoEFFN(nn.Module):
         capacity_factor: float = 1.25,
         shared_expert: bool = True,
         noisy_gating: bool = True,
+        causal_gate: bool = True,
     ):
         super().__init__()
         self.use_moe = use_moe
@@ -629,6 +684,7 @@ class MoEFFN(nn.Module):
                     )
                 # 融合门控：控制 shared_expert 和 routed_expert 的比例
                 self.shared_gate = nn.Linear(d_model, 1, bias=True)
+                self._init_causal_gate(causal_gate)
 
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """
@@ -671,7 +727,7 @@ class MoEFFN(nn.Module):
         # --- Shared expert ---
         if self.use_shared_expert:
             shared_out = self.shared_expert_ffn(x)                      # (B,T,D)
-            gate = torch.sigmoid(self.shared_gate(x.mean(dim=1, keepdim=True)))  # (B,1,1)
+            gate = torch.sigmoid(self.shared_gate(_gate_pool(x, self.causal_gate)))  # (B,T,1) 或 (B,1,1)
             output = gate * shared_out + (1.0 - gate) * output
 
         return output, aux_loss
@@ -719,7 +775,7 @@ class PositionalEncoding(nn.Module):
 # 你可以在此处定义一个全局日志文件名，确保每次都往同一个文件追加写入
 DEBUG_LOG_FILE = "autopoietic_debug.log"
 
-class AutopoieticAttention(nn.Module):
+class AutopoieticAttention(_CausalGateMixin, nn.Module):
     """自生成注意力机制（优化版）
 
     设计目标：
@@ -727,6 +783,8 @@ class AutopoieticAttention(nn.Module):
     - 保留“自生成”味道：用低秩自生成分量 + 门控温度 τ 对注意力输出做可学习扰动
     - 保持接口兼容：forward 返回 (attn_out, attn_weights_or_None)
     """
+
+    _gate_param = "auto_gate"
 
     def __init__(
         self,
@@ -747,6 +805,7 @@ class AutopoieticAttention(nn.Module):
         dbc_iterations: int = 1,
         use_fused_qkv: bool = True,
         use_rope: bool = False,         # ← RoPE 开关
+        causal_gate: bool = True,       # 自生成门控只看当前位置及之前 (见 _gate_pool)
     ):
         super().__init__()
         assert embed_dim % num_heads == 0, "embed_dim must be divisible by num_heads"
@@ -782,6 +841,7 @@ class AutopoieticAttention(nn.Module):
         self.auto_u = nn.Linear(embed_dim, r, bias=False)
         self.auto_v = nn.Linear(r, embed_dim, bias=False)
         self.auto_gate = nn.Linear(embed_dim, num_heads, bias=True)
+        self._init_causal_gate(causal_gate)
 
         self.use_rope = bool(use_rope)
         self.dropout_layer = nn.Dropout(self.dropout)
@@ -921,9 +981,9 @@ class AutopoieticAttention(nn.Module):
 
         # 自生成扰动：低秩分量 + 门控温度
         if self.use_autopoietic:
-            # gate per-head from mean token embedding
-            g = torch.sigmoid(self.auto_gate(query.mean(dim=1)))  # (B,H)
-            g = g.view(b, self.num_heads, 1, 1)
+            # 逐头门控: (B,T,H) 或 (B,1,H) -> (B,H,T,1) 或 (B,H,1,1)
+            g = torch.sigmoid(self.auto_gate(_gate_pool(query, self.causal_gate)))
+            g = g.transpose(1, 2).unsqueeze(-1)
             delta = self._shape(self.auto_v(self.auto_u(query)))  # (B,H,T,D)
             # 温度 τ 与 alpha 控制扰动强度
             auto = self.alpha * torch.tanh(self.tau) * self._merge(delta * g)
@@ -1006,6 +1066,7 @@ class APTEncoderLayer(nn.Module):
             dbc_threshold=dbc_threshold,
             dbc_iterations=dbc_iterations,
             use_rope=use_rope,
+            causal_gate=False,  # encoder 是双向的, 整段均值不构成泄漏
         )
 
         # 前馈网络：统一走 MoEFFN (Dense / MoE 可切换)
@@ -1021,6 +1082,7 @@ class APTEncoderLayer(nn.Module):
             capacity_factor=moe_capacity_factor,
             shared_expert=moe_shared_expert,
             noisy_gating=moe_noisy_gating,
+            causal_gate=False,
         )
         # 兼容旧代码的字段引用
         self.swiglu = None
@@ -1161,6 +1223,7 @@ class APTDecoderLayer(nn.Module):
         moe_capacity_factor: float = 1.25,
         moe_shared_expert: bool = True,
         moe_noisy_gating: bool = True,
+        causal_gate: bool = True,  # 序列级门控只看当前位置及之前
     ):
         super().__init__()
         self.use_rmsnorm = use_rmsnorm
@@ -1188,6 +1251,7 @@ class APTDecoderLayer(nn.Module):
             dbc_threshold=dbc_threshold,
             dbc_iterations=dbc_iterations,
             use_rope=use_rope,
+            causal_gate=causal_gate,
         )
 
         # 编码器-解码器注意力层（cross-attn 不加 RoPE，位置已由 self-attn 编码）
@@ -1208,6 +1272,7 @@ class APTDecoderLayer(nn.Module):
             dbc_threshold=dbc_threshold,
             dbc_iterations=dbc_iterations,
             use_rope=False,  # cross-attn 不加 RoPE
+            causal_gate=causal_gate,
         )
 
         # 前馈网络：统一走 MoEFFN (Dense / MoE 可切换)
@@ -1223,6 +1288,7 @@ class APTDecoderLayer(nn.Module):
             capacity_factor=moe_capacity_factor,
             shared_expert=moe_shared_expert,
             noisy_gating=moe_noisy_gating,
+            causal_gate=causal_gate,
         )
         # 兼容旧代码的字段引用
         self.swiglu = None
@@ -1406,6 +1472,9 @@ class APTModelConfiguration:
         init_tau: float = 1.0,  # 初始温度
         sr_ratio: int = 4,  # 自生成矩阵压缩比
         use_autopoietic: bool = True,  # 是否使用自生成机制
+        # decoder 门控的取均值方式: "causal"=只看当前位置及之前; "mean"=整段 (会泄漏后文, 仅供旧检查点)。
+        # 加载权重时以权重里的标记为准; encoder 是双向的, 始终用整段均值
+        autopoietic_gate: str = "causal",
         base_lr: float = 3e-5,  # 基准学习率(用于动态参数调整)
         batch_first: bool = True,  # 是否使用batch_first格式
         pad_token_id: int = 0,  # 填充token ID
@@ -1456,6 +1525,7 @@ class APTModelConfiguration:
         self.init_tau = init_tau
         self.sr_ratio = sr_ratio
         self.use_autopoietic = use_autopoietic
+        self.autopoietic_gate = autopoietic_gate
         self.base_lr = base_lr
         self.batch_first = batch_first
         self.pad_token_id = pad_token_id
@@ -1567,6 +1637,9 @@ class APTModel(nn.Module):
         
         # 兼容缺失的可选配置项，提供合理的默认值
         use_autopoietic = getattr(config, "use_autopoietic", True)
+        gate_mode = getattr(config, "autopoietic_gate", "causal")
+        if gate_mode not in ("causal", "mean"):
+            raise ValueError(f"autopoietic_gate 只能是 causal / mean, 收到 {gate_mode!r}")
         use_dbc_dac = getattr(config, "use_dbc_dac", False)
         rank_ratio_proj = getattr(config, "rank_ratio_proj", 0.1)
         rank_ratio_res = getattr(config, "rank_ratio_res", 0.05)
@@ -1669,12 +1742,14 @@ class APTModel(nn.Module):
                     moe_top_k=moe_top_k,
                     moe_capacity_factor=moe_capacity_factor,
                     moe_shared_expert=moe_shared_expert,
-                    moe_noisy_gating=moe_noisy_gating)
+                    moe_noisy_gating=moe_noisy_gating,
+                    causal_gate=gate_mode == "causal")
             )
         
         # 编码器和解码器
         self.encoder_layers = nn.ModuleList(encoder_layers)
         self.decoder_layers = nn.ModuleList(decoder_layers)
+        self.register_load_state_dict_post_hook(_sync_gate_config)
         
         # 最终层归一化
         self.encoder_norm = None if self.decoder_only_weights else (

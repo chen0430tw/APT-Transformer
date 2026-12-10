@@ -302,6 +302,13 @@ def convert(
         if len(unexpected) > 5:
             print(f"          ... 和 {len(unexpected) - 5} 个更多")
 
+    # 门控方式以权重里的标记为准 (旧检查点 = 整段均值), 写回 config.json
+    gate = getattr(getattr(getattr(model, "model", None), "config", None), "autopoietic_gate", None)
+    if gate is not None and gate != getattr(config, "autopoietic_gate", None):
+        config.autopoietic_gate = gate
+        config.save_pretrained(output_dir)
+        print(f"        autopoietic_gate={gate}")
+
     # 4. 保存为 safetensors (或 .bin)
     print("  [4/5] 保存模型权重...")
     # 手动构建 state_dict，去掉共享权重中的冗余副本。

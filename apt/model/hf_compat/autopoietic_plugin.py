@@ -40,6 +40,8 @@ class AutopoieticPerturbation(nn.Module):
     其中:
         delta = shape(V(U(query)))   低秩投影
         gate  = sigmoid(gate_proj(mean(query)))  逐头门控
+    causal_gate=True 时第 t 个位置只对 0..t 取均值; False 为整段均值, 用在因果 LM 上会泄漏后文,
+    只适合双向模型和按它训练的旧插件。
     """
 
     def __init__(
@@ -49,8 +51,10 @@ class AutopoieticPerturbation(nn.Module):
         sr_ratio: int = 4,
         alpha: float = 0.1,
         init_tau: float = 1.0,
+        causal_gate: bool = True,
     ):
         super().__init__()
+        self.causal_gate = bool(causal_gate)
         self.embed_dim = embed_dim
         self.num_heads = num_heads
         self.head_dim = embed_dim // num_heads
@@ -79,8 +83,12 @@ class AutopoieticPerturbation(nn.Module):
         b, t, c = query.shape
 
         # 逐头门控
-        g = torch.sigmoid(self.auto_gate(query.mean(dim=1)))  # [B, H]
-        g = g.view(b, self.num_heads, 1, 1)
+        if self.causal_gate:
+            n = torch.arange(1, t + 1, device=query.device, dtype=torch.float32).view(1, -1, 1)
+            pooled = (query.float().cumsum(dim=1) / n).to(query.dtype)  # [B, T, C]
+        else:
+            pooled = query.mean(dim=1, keepdim=True)                    # [B, 1, C]
+        g = torch.sigmoid(self.auto_gate(pooled)).transpose(1, 2).unsqueeze(-1)  # [B, H, T 或 1, 1]
 
         # 低秩投影 -> 按 head 分割
         delta = self.auto_u(query)      # [B, T, r]
@@ -112,6 +120,7 @@ class AutopoieticPlugin(nn.Module):
         alpha: float = 0.1,
         init_tau: float = 1.0,
         target_modules: Optional[List[str]] = None,
+        causal_gate: bool = True,
     ):
         """
         Args:
@@ -123,6 +132,7 @@ class AutopoieticPlugin(nn.Module):
             init_tau: 初始温度
             target_modules: 要 hook 的模块名称模式列表。
                            默认 None 会自动搜索 attention 模块。
+            causal_gate: 门控只看当前位置及之前 (因果 LM 用 True, 双向模型可用 False)
         """
         super().__init__()
         self.d_model = d_model
@@ -130,6 +140,7 @@ class AutopoieticPlugin(nn.Module):
         self.sr_ratio = sr_ratio
         self.alpha = alpha
         self.init_tau = init_tau
+        self.causal_gate = bool(causal_gate)
         self.target_modules = target_modules or [
             "self_attn", "attention", "attn", "self_attention",
         ]
@@ -139,7 +150,7 @@ class AutopoieticPlugin(nn.Module):
         if num_layers > 0:
             for _ in range(num_layers):
                 self.perturbations.append(
-                    AutopoieticPerturbation(d_model, num_heads, sr_ratio, alpha, init_tau)
+                    AutopoieticPerturbation(d_model, num_heads, sr_ratio, alpha, init_tau, causal_gate)
                 )
 
         # hook 句柄列表（用于 detach）
@@ -153,6 +164,7 @@ class AutopoieticPlugin(nn.Module):
             "sr_ratio": sr_ratio,
             "alpha": alpha,
             "init_tau": init_tau,
+            "causal_gate": self.causal_gate,
         }
 
     def _find_attention_modules(self, model: nn.Module) -> List[Tuple[str, nn.Module]]:
@@ -192,7 +204,7 @@ class AutopoieticPlugin(nn.Module):
                 self.perturbations.append(
                     AutopoieticPerturbation(
                         self.d_model, self.num_heads,
-                        self.sr_ratio, self.alpha, self.init_tau,
+                        self.sr_ratio, self.alpha, self.init_tau, self.causal_gate,
                     )
                 )
 
@@ -204,7 +216,7 @@ class AutopoieticPlugin(nn.Module):
                 self.perturbations.append(
                     AutopoieticPerturbation(
                         self.d_model, self.num_heads,
-                        self.sr_ratio, self.alpha, self.init_tau,
+                        self.sr_ratio, self.alpha, self.init_tau, self.causal_gate,
                     )
                 )
 
@@ -301,6 +313,7 @@ class AutopoieticPlugin(nn.Module):
             sr_ratio=config.get("sr_ratio", 4),
             alpha=config.get("alpha", 0.1),
             init_tau=config.get("init_tau", 1.0),
+            causal_gate=config.get("causal_gate", False),  # 没有此项 = 按整段均值训练的旧插件
             **kwargs,
         )
 

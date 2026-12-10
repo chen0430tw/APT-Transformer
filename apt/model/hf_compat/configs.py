@@ -225,6 +225,7 @@ class APTConfig(PretrainedConfig):
         use_dbc_dac: bool = False,
         use_rmsnorm: bool = True,
         use_swiglu: bool = True,
+        autopoietic_gate: str = "causal",
         pad_token_id: int = 0,
         bos_token_id: int = 2,
         eos_token_id: int = 3,
@@ -252,6 +253,7 @@ class APTConfig(PretrainedConfig):
         self.use_dbc_dac = use_dbc_dac
         self.use_rmsnorm = use_rmsnorm
         self.use_swiglu = use_swiglu
+        self.autopoietic_gate = autopoietic_gate
         # HF 标准字段
         self.hidden_size = d_model
         self.num_attention_heads = num_heads
@@ -264,3 +266,9 @@ class APTConfig(PretrainedConfig):
             "AutoModelForCausalLM": "modeling_apt.APTForCausalLM",
             "AutoModelForSeq2SeqLM": "modeling_apt.APTForSeq2SeqLM",
         }
+
+    @classmethod
+    def from_dict(cls, config_dict, **kwargs):
+        # HF 加载权重不走 load_state_dict, 门控方式只能由 config 决定;
+        # config.json 没有此项 = 按整段均值门控训练的旧模型
+        return super().from_dict({"autopoietic_gate": "mean", **config_dict}, **kwargs)
