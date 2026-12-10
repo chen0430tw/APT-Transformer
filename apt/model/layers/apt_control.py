@@ -35,7 +35,7 @@ def create_control_model(
     d_ff: int = 2048,
     max_seq_len: int = 512,
     dropout: float = 0.1,
-    use_dbc_dac: bool = True,
+    use_dbc_dac: bool = False,
     **kwargs
 ) -> APTModel:
     """
@@ -92,7 +92,7 @@ def create_autopoietic_model(
     d_ff: int = 2048,
     max_seq_len: int = 512,
     dropout: float = 0.1,
-    use_dbc_dac: bool = True,
+    use_dbc_dac: bool = False,
     epsilon: float = 1e-6,
     alpha: float = 0.1,
     init_tau: float = 1.0,

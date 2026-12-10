@@ -222,7 +222,7 @@ class APTConfig(PretrainedConfig):
         d_ff: int = 3072,
         dropout: float = 0.1,
         activation: str = "gelu",
-        use_dbc_dac: bool = True,
+        use_dbc_dac: bool = False,
         use_rmsnorm: bool = True,
         use_swiglu: bool = True,
         pad_token_id: int = 0,

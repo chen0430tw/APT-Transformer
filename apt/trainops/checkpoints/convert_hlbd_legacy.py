@@ -106,7 +106,7 @@ def build_teacher(mod, ckpt, device):
         vocab_size=c["vocab_size"], d_model=c["d_model"], max_seq_len=c["max_seq_len"],
         num_encoder_layers=c["num_encoder_layers"], num_decoder_layers=c["num_decoder_layers"],
         num_heads=c["num_heads"], d_ff=c["d_ff"], dropout=c["dropout"],
-        use_autopoietic=c.get("use_autopoietic", True), use_dbc_dac=c.get("use_dbc_dac", True),
+        use_autopoietic=c.get("use_autopoietic", True), use_dbc_dac=c.get("use_dbc_dac", False),
     )
     model = mod.APTModel(cfg)
     model.load_state_dict(ckpt["model_state_dict"], strict=True)

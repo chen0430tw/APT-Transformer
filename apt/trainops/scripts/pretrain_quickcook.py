@@ -3683,7 +3683,13 @@ class QuickCookTrainer:
                                 )
                             )
                             _tensorearch_post_clip_grad_norm = self._compute_post_clip_grad_norm()
-                            optimizer.step()
+                            # 梯度含 NaN/Inf 时跳过这一步, 否则裁剪会把所有参数都变成 NaN (GradScaler 路径自带此检查)
+                            if math.isfinite(_tensorearch_grad_norm):
+                                optimizer.step()
+                            else:
+                                logger.warning(
+                                    f"[Step {self.global_step}] 梯度范数为 {_tensorearch_grad_norm}, 跳过本步参数更新"
+                                )
 
                         scheduler.step()
                         optimizer.zero_grad()

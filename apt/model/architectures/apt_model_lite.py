@@ -363,7 +363,7 @@ class DBCDAC_Optimizer:
         D_vec = torch.where(row_sums == 0, torch.ones_like(row_sums) * self.threshold, D_vec)
         return D_vec
 
-    def low_rank_approx(self, A, rank_ratio):
+    def low_rank_approx(self, A, rank_ratio, side="auto"):
         """
         对矩阵A进行低秩近似，使用低熵导向原则优化 (进一步优化版)
 
@@ -374,6 +374,9 @@ class DBCDAC_Optimizer:
         4. 幂迭代加速 - 小秩情况下避免完整特征值分解
 
         复杂度: O(nnz·r + mr² + k²) where k << r
+
+        side: "auto" 投影到较短的一边; "right" 始终投影到列空间, 即 A·Q·Qᵀ。
+        返回的 A_approx 是 A 的正交投影, 范数不大于 A。
         """
         h, w = A.shape[-2], A.shape[-1]
         max_rank = int(min(h, w))
@@ -394,7 +397,7 @@ class DBCDAC_Optimizer:
 
             # 🚀 优化2: 快速密集随机投影 (GPU 优化)
             # GPU 讨厌稀疏内存访问，密集矩阵反而更快
-            if m >= n:
+            if side == "right" or m >= n:
                 # 行数多，投影到列空间
                 # 直接生成密集高斯随机矩阵
                 Q = torch.randn(n, r_init, device=A.device, dtype=A.dtype)
@@ -435,7 +438,7 @@ class DBCDAC_Optimizer:
                 V_r = Q @ eigenvectors
                 S_r = torch.diag(torch.sqrt(eigenvalues.clamp(min=0)))
 
-                A_approx = U_r @ S_r @ V_r.T
+                A_approx = U_r @ V_r.T  # Y 里已含奇异值, 不能再乘 S_r
 
             else:
                 # 列数多，投影到行空间 (对称处理)
@@ -468,7 +471,7 @@ class DBCDAC_Optimizer:
                 U_r = Q @ eigenvectors
                 S_r = torch.diag(torch.sqrt(eigenvalues.clamp(min=0)))
 
-                A_approx = U_r @ S_r @ V_r.T
+                A_approx = U_r @ V_r.T  # Y 里已含奇异值, 不能再乘 S_r
 
             # 恢复原始数据类型
             if original_dtype == torch.float16:
@@ -549,7 +552,8 @@ class DBCDAC_Optimizer:
         W_norm = (1.0 / D_vec).unsqueeze(1) * W
         
         # 低秩近似
-        W_proj, _ = self.low_rank_approx(W_norm, self.rank_ratio_proj)
+        # 必须右投影: D·(D⁻¹·W·P) = W·P, 行缩放精确抵消; 左投影会混合各行, 放大 D_i/D_j 倍
+        W_proj, _ = self.low_rank_approx(W_norm, self.rank_ratio_proj, side="right")
         
         # 可选的残差处理
         if self.iterations > 0:
@@ -560,7 +564,7 @@ class DBCDAC_Optimizer:
                 if torch.norm(R) < 1e-8:
                     break
                 
-                W_res, _ = self.low_rank_approx(R, self.rank_ratio_res)
+                W_res, _ = self.low_rank_approx(R, self.rank_ratio_res, side="right")
                 W_res_total = W_res_total + self.res_scale * W_res
                 R = R - W_res
             
@@ -608,7 +612,8 @@ class DBCDAC_Optimizer:
         # 低秩近似 (DAC)
         # 🚀 优化4: 仅做一次投影 (One-pass)，不做残差迭代
         # 残差迭代(iterations>0)会让计算量翻倍，但在梯度平滑任务中收益递减
-        W_proj, _ = self.low_rank_approx(W_norm, self.rank_ratio_proj)
+        # 必须右投影: D·(D⁻¹·W·P) = W·P, 行缩放精确抵消; 左投影会混合各行, 放大 D_i/D_j 倍
+        W_proj, _ = self.low_rank_approx(W_norm, self.rank_ratio_proj, side="right")
 
         # 恢复
         W_stabilized = W_proj * D_vec
@@ -745,7 +750,7 @@ class AutopoieticAttention(nn.Module):
         use_autopoietic: bool = True,  # 是否使用自生成机制
         batch_first: bool = True,
         # DBC-DAC相关参数（此处仅保留接口，不影响本类核心实现）
-        use_dbc_dac: bool = True,
+        use_dbc_dac: bool = False,
         debug_mode: bool = False,
         rank_ratio_proj: float = 0.1,
         rank_ratio_res: float = 0.05,
@@ -1162,7 +1167,7 @@ class APTEncoderLayer(nn.Module):
         sr_ratio: int = 4,
         use_autopoietic: bool = True,
         # DBC-DAC相关参数
-        use_dbc_dac: bool = True,
+        use_dbc_dac: bool = False,
         rank_ratio_proj: float = 0.1,
         rank_ratio_res: float = 0.05,
         dbc_threshold: float = 1e-6,
@@ -1304,7 +1309,7 @@ class APTDecoderLayer(nn.Module):
         sr_ratio: int = 4,
         use_autopoietic: bool = True,
         # DBC-DAC相关参数
-        use_dbc_dac: bool = True,
+        use_dbc_dac: bool = False,
         rank_ratio_proj: float = 0.1,
         rank_ratio_res: float = 0.05,
         dbc_threshold: float = 1e-6,
@@ -1504,7 +1509,7 @@ class APTModelConfiguration:
         bos_token_id: int = 101,  # 开始token ID
         eos_token_id: int = 102,  # 结束token ID
         # DBC-DAC 相关参数
-        use_dbc_dac: bool = True,  # 是否使用DBC-DAC稳定
+        use_dbc_dac: bool = False,  # 是否使用DBC-DAC稳定 (默认关: 只保留约 10% 秩的梯度, 防爆炸靠梯度裁剪)
         rank_ratio_proj: float = 0.1,  # DBC投影比例
         rank_ratio_res: float = 0.05,  # DAC残差比例
         dbc_threshold: float = 1e-6,  # DBC阈值
