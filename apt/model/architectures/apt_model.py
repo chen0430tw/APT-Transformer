@@ -582,7 +582,7 @@ class _CausalGateMixin:
             if key not in state_dict and f"{prefix}{self._gate_param}.weight" in state_dict:
                 state_dict[key] = torch.zeros((), dtype=torch.uint8)
                 if self.causal_gate:
-                    warnings.warn("检查点没有 causal_gate_flag, 是按整段均值门控训练的旧模型: 沿用整段均值。"
+                    warnings.warn("检查点没有 causal_gate_flag, 是修复后文泄漏之前训练的旧模型: 沿用旧算法。"
                                   "继续训练它时, 前面的位置仍会看到后面的 token, loss 会偏低。")
             if key in state_dict:
                 self.causal_gate = bool(int(state_dict[key]))
@@ -591,8 +591,9 @@ class _CausalGateMixin:
 
 def _sync_gate_config(model, _incompatible_keys) -> None:
     """load_state_dict 之后让 config 与实际门控方式一致"""
-    if len(model.decoder_layers):
-        model.config.autopoietic_gate = "causal" if model.decoder_layers[0].self_attn.causal_gate else "mean"
+    causal = getattr(model.decoder_layers[0].self_attn, "causal_gate", None) if len(model.decoder_layers) else None
+    if causal is not None:
+        model.config.autopoietic_gate = "causal" if causal else "mean"
 
 
 class MoEFFN(_CausalGateMixin, nn.Module):

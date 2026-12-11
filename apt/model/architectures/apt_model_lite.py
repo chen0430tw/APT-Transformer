@@ -24,6 +24,7 @@ from apt.model.layers.left_spin_smooth import (
     LeftSpinResidual,
     AdaptiveLeftSpinStep
 )
+from apt.model.architectures.apt_model import _CausalGateMixin, _sync_gate_config
 
 # =========================
 # APT-Lite additions
@@ -732,12 +733,18 @@ class PositionalEncoding(nn.Module):
 # 你可以在此处定义一个全局日志文件名，确保每次都往同一个文件追加写入
 DEBUG_LOG_FILE = "autopoietic_debug.log"
 
-class AutopoieticAttention(nn.Module):
+class AutopoieticAttention(_CausalGateMixin, nn.Module):
     """
     自生成注意力机制 - 论文完整实现版本
     实现自生成变换器(APT)的核心自生成注意力计算
     集成DBC-DAC稳定化技术
+
+    causal_gate=True (默认): 掩码真正遮掉对应位置, 自生成变换只看可见的分数 (_rowwise_transform)。
+    causal_gate=False: 2026-12-11 之前的算法, 仅供旧检查点。它把 bool 掩码当数值加到分数上 (未来位置反而 +1),
+    丢掉 key_padding_mask, 并用整个注意力矩阵的统计量做归一化, 所以语言模型训练时会看到后文。
     """
+    _gate_param = "sr_conv1"
+
     def __init__(
         self,
         embed_dim: int,
@@ -755,7 +762,8 @@ class AutopoieticAttention(nn.Module):
         rank_ratio_proj: float = 0.1,
         rank_ratio_res: float = 0.05,
         dbc_threshold: float = 1e-6,
-        dbc_iterations: int = 1
+        dbc_iterations: int = 1,
+        causal_gate: bool = True
     ):
         super().__init__()
         self.embed_dim = embed_dim
@@ -790,6 +798,7 @@ class AutopoieticAttention(nn.Module):
         self.dropout_layer = nn.Dropout(dropout)
 
         self._reset_parameters()
+        self._init_causal_gate(causal_gate)
         self.res_scale = 1.0
 
         self.debug_mode = debug_mode # 保存状态
@@ -824,7 +833,7 @@ class AutopoieticAttention(nn.Module):
         attn_mask: torch.Tensor = None
     ) -> torch.Tensor:
         """
-        自生成变换过程：对输入的注意力分数进行一系列变换。
+        自生成变换过程（旧算法，仅 causal_gate=False 时使用）：对输入的注意力分数进行一系列变换。
         仅在 debug_mode=True 时收集统计信息并写入 DEBUG_LOG_FILE。
         """
         debug = getattr(self, 'debug_mode', False)
@@ -1096,6 +1105,89 @@ class AutopoieticAttention(nn.Module):
 
         return transform_scores
 
+    @staticmethod
+    def _visible_mask(scores, attn_mask, key_padding_mask) -> torch.Tensor:
+        """合并两种掩码, 返回 [B,1,T,S] 的 bool, True=可见。
+
+        attn_mask: bool 时 True=遮掉; 浮点时非零 (-inf) =遮掉。形状 [T,S] / [B,T,S] / [B,H 或 1,T,S]。
+        """
+        b, _, t, s = scores.shape
+        masked = torch.zeros((b, 1, t, s), dtype=torch.bool, device=scores.device)
+        if attn_mask is not None:
+            am = attn_mask.bool()
+            if am.dim() == 3:
+                am = am.unsqueeze(1)
+            masked = masked | am
+        if key_padding_mask is not None:
+            masked = masked | key_padding_mask.bool().view(b, 1, 1, s)
+        return ~masked
+
+    def _rowwise_transform(self, scores: torch.Tensor, visible: torch.Tensor) -> torch.Tensor:
+        """自生成变换, 步骤同 autopoietic_transform, 但所有统计量都按行、只对可见位置计算。
+
+        autopoietic_transform 的能量 / 方差 / 熵 / 分位数取自整个注意力矩阵, 第 t 行因此含有 t 之后的信息。
+        这里第 t 行的结果只取决于第 t 行可见的分数, 与序列后面还有多少 token、补齐多长无关。
+
+        scores: [B,H,T,S]; visible: [B,1 或 H,T,S], True=可见。被遮位置的返回值无意义, 由调用方遮掉。
+        """
+        m = visible.all(dim=1)
+        m = m | ~m.any(dim=-1, keepdim=True)  # 整行被遮 (如左侧补齐): 按全可见算以免除零, 输出由调用方清零
+        n = m.sum(dim=-1, keepdim=True)
+
+        def mean(z):
+            return z.masked_fill(~m, 0.0).sum(dim=-1, keepdim=True) / n
+
+        all_heads = torch.nan_to_num(scores.float(), nan=0.0, posinf=10.0, neginf=-10.0).clamp(-15.0, 15.0)
+        base = all_heads.mean(dim=1)  # [B,T,S]
+
+        # 卷积映射 (1x1, 逐元素)
+        x = base.clamp(-8.0, 8.0) * min(max(float(self.eps), 0.05), 0.8)
+        h = F.relu(self.sr_conv1(x.unsqueeze(1)).clamp(-5.0, 5.0))
+        h = self.sr_conv2(h).squeeze(1).float().clamp(-5.0, 5.0)
+
+        # 左旋平滑: 尖点强度 -> 缓冲角 -> 门控
+        spike = torch.sqrt(mean(h ** 2) + 1e-12)
+        phi = 0.5 * F.softplus(spike - 0.3)
+        smooth = torch.sigmoid((1.0 + 0.05 * 50.0 * h / torch.sqrt(1.0 + phi ** 2)).clamp(0.5, 1.5))
+
+        # 模糊概率
+        p = F.softmax(base.clamp(-10.0, 10.0).masked_fill(~m, -1e4), dim=-1)
+        H = -p * torch.log(p + 1e-6)
+        out = smooth * F.softmax((3.0 * H).masked_fill(~m, -1e4), dim=-1)
+
+        # 能量平衡
+        e_base = torch.sqrt(mean(base ** 2) * n + 1e-12) + 1e-4
+        e_out = torch.sqrt(mean(out ** 2) * n + 1e-12) + 1e-4
+        out = (e_base / e_out).clamp(0.8, 1.2) * out
+
+        # 动态标准差调整 + 残差
+        o_mean, b_mean = mean(out), mean(base)
+        o_std = torch.sqrt(mean((out - o_mean) ** 2).clamp(min=1e-2))
+        b_std = torch.sqrt(mean((base - b_mean) ** 2).clamp(min=1e-2))
+        span = base.masked_fill(~m, 0.0).abs().amax(dim=-1, keepdim=True).clamp(1.0, 10.0)
+        mult = (0.3 / torch.log(1.0 + span)).clamp(0.1, 0.5) * (b_std / o_std).clamp(0.8, 1.2)
+        out = o_mean + mult * (out - o_mean)
+        entropy = mean(H) / torch.log(n.float().clamp(min=2.0))
+        keep = 0.4 + entropy.clamp(0.0, 0.4)
+        out = (1.0 - keep) * out + keep * base
+
+        # 自适应温度: 可见位置的四分位距 (不用 torch.quantile: 它不支持掩码, 且限制元素总数)
+        order = out.masked_fill(~m, float("inf")).sort(dim=-1).values
+
+        def quantile(q):
+            pos = (n - 1).float() * q
+            lo = pos.floor().long()
+            hi = pos.ceil().long()
+            a, b = order.gather(-1, lo), order.gather(-1, hi)
+            return a + (b - a) * (pos - lo.float())
+
+        iqr = (quantile(0.75) - quantile(0.25)).clamp(0.5, 5.0)
+        tau = (self.tau.float().clamp(1.0, 1.5) * (1.0 + 0.1 * torch.log1p(iqr))).clamp(1.0, 2.0)
+        out = (out / tau).clamp(-10.0, 10.0)
+
+        # 各头保留自己的偏差
+        return (out.unsqueeze(1) + 0.2 * (all_heads - base.unsqueeze(1))).clamp(-15.0, 15.0)
+
     def forward(
         self, query: torch.Tensor,
         key: torch.Tensor,
@@ -1120,19 +1212,28 @@ class AutopoieticAttention(nn.Module):
         q = q * self.scaling
         attn_weights = torch.matmul(q, k.transpose(-2, -1))
 
-        if key_padding_mask is not None:
-            key_padding_mask_expanded = key_padding_mask.unsqueeze(1).unsqueeze(2)
-            attn_weights = attn_weights.masked_fill(key_padding_mask_expanded, float('-inf'))
+        if self.causal_gate:
+            visible = self._visible_mask(attn_weights, attn_mask, key_padding_mask)
+            if self.use_autopoietic:
+                attn_weights = self._rowwise_transform(attn_weights, visible)
+            attn_weights = attn_weights.float().masked_fill(~visible, -1e9)
+            # 乘 visible: 整行被遮时输出 0, 而不是在被遮位置上平均
+            attn_probs = (F.softmax(attn_weights, dim=-1) * visible).to(v.dtype)
+        else:
+            if key_padding_mask is not None:
+                key_padding_mask_expanded = key_padding_mask.unsqueeze(1).unsqueeze(2)
+                attn_weights = attn_weights.masked_fill(key_padding_mask_expanded, float('-inf'))
 
-        if attn_mask is not None:
-            if attn_mask.dim() == 2:
-                attn_mask = attn_mask.unsqueeze(0).unsqueeze(0).expand(batch_size, self.num_heads, -1, -1)
-            elif attn_mask.dim() == 3:
-                attn_mask = attn_mask.unsqueeze(1).expand(-1, self.num_heads, -1, -1)
-            attn_weights = attn_weights + self.res_scale * attn_mask
+            if attn_mask is not None:
+                if attn_mask.dim() == 2:
+                    attn_mask = attn_mask.unsqueeze(0).unsqueeze(0).expand(batch_size, self.num_heads, -1, -1)
+                elif attn_mask.dim() == 3:
+                    attn_mask = attn_mask.unsqueeze(1).expand(-1, self.num_heads, -1, -1)
+                attn_weights = attn_weights + self.res_scale * attn_mask
 
-        attn_weights = self.autopoietic_transform(attn_weights, attn_mask)
-        attn_probs = F.softmax(attn_weights, dim=-1)
+            attn_weights = self.autopoietic_transform(attn_weights, attn_mask)
+            attn_probs = F.softmax(attn_weights, dim=-1)
+
         attn_probs = self.dropout_layer(attn_probs)
 
         attn_output = torch.matmul(attn_probs, v)
@@ -1179,6 +1280,7 @@ class APTEncoderLayer(nn.Module):
         left_spin_beta: float = 0.7,
         # lite兼容（忽略即可）
         gate_init: float = 0.0,
+        causal_gate: bool = True,  # False = 旧算法, 仅供旧检查点 (见 AutopoieticAttention)
         **kwargs
     ):
         super().__init__()
@@ -1198,7 +1300,8 @@ class APTEncoderLayer(nn.Module):
             rank_ratio_proj=rank_ratio_proj,
             rank_ratio_res=rank_ratio_res,
             dbc_threshold=dbc_threshold,
-            dbc_iterations=dbc_iterations
+            dbc_iterations=dbc_iterations,
+            causal_gate=causal_gate
         )
 
         # 前馈网络：SwiGLU 替代 Linear+GELU+Linear
@@ -1323,6 +1426,7 @@ class APTDecoderLayer(nn.Module):
         use_cross_attn: bool = True,
         # lite兼容（忽略即可）
         gate_init: float = 0.0,
+        causal_gate: bool = True,  # False = 旧算法, 仅供旧检查点 (见 AutopoieticAttention)
         **kwargs
     ):
         super().__init__()
@@ -1343,7 +1447,8 @@ class APTDecoderLayer(nn.Module):
             rank_ratio_proj=rank_ratio_proj,
             rank_ratio_res=rank_ratio_res,
             dbc_threshold=dbc_threshold,
-            dbc_iterations=dbc_iterations
+            dbc_iterations=dbc_iterations,
+            causal_gate=causal_gate
         )
 
         # 编码器-解码器注意力层
@@ -1361,7 +1466,8 @@ class APTDecoderLayer(nn.Module):
             rank_ratio_proj=rank_ratio_proj,
             rank_ratio_res=rank_ratio_res,
             dbc_threshold=dbc_threshold,
-            dbc_iterations=dbc_iterations
+            dbc_iterations=dbc_iterations,
+            causal_gate=causal_gate
         )
 
         # 前馈网络：SwiGLU 替代 Linear+GELU+Linear
@@ -1503,6 +1609,9 @@ class APTModelConfiguration:
         init_tau: float = 1.0,  # 初始温度
         sr_ratio: int = 4,  # 自生成矩阵压缩比
         use_autopoietic: bool = True,  # 是否使用自生成机制
+        # 自生成注意力的算法: "causal"=只看可见位置; "mean"=旧算法 (会看到后文, 仅供旧检查点)。
+        # 加载权重时以权重里的标记为准; model_variant='lite' 不用这种注意力, 不受影响
+        autopoietic_gate: str = "causal",
         base_lr: float = 3e-5,  # 基准学习率(用于动态参数调整)
         batch_first: bool = True,  # 是否使用batch_first格式
         pad_token_id: int = 0,  # 填充token ID
@@ -1544,6 +1653,7 @@ class APTModelConfiguration:
         self.init_tau = init_tau
         self.sr_ratio = sr_ratio
         self.use_autopoietic = use_autopoietic
+        self.autopoietic_gate = autopoietic_gate
         self.base_lr = base_lr
         self.batch_first = batch_first
         self.pad_token_id = pad_token_id
@@ -1642,6 +1752,9 @@ class APTModel(nn.Module):
         
         # 兼容缺失的可选配置项，提供合理的默认值
         use_autopoietic = getattr(config, "use_autopoietic", True)
+        gate_mode = getattr(config, "autopoietic_gate", "causal")
+        if gate_mode not in ("causal", "mean"):
+            raise ValueError(f"autopoietic_gate 只能是 causal / mean, 收到 {gate_mode!r}")
         use_dbc_dac = getattr(config, "use_dbc_dac", False)
         rank_ratio_proj = getattr(config, "rank_ratio_proj", 0.1)
         rank_ratio_res = getattr(config, "rank_ratio_res", 0.05)
@@ -1684,7 +1797,8 @@ class APTModel(nn.Module):
                     left_spin_alpha=left_spin_alpha,
                     left_spin_tau=left_spin_tau,
                     left_spin_beta=left_spin_beta,
-                    gate_init=getattr(config, 'lite_gate_init', 0.0)
+                    gate_init=getattr(config, 'lite_gate_init', 0.0),
+                    causal_gate=gate_mode == "causal"
                 )
             )
 
@@ -1715,13 +1829,15 @@ class APTModel(nn.Module):
                     left_spin_tau=left_spin_tau,
                     left_spin_beta=left_spin_beta,
                     gate_init=getattr(config, 'lite_gate_init', 0.0),
-                    use_cross_attn=use_cross_attn
+                    use_cross_attn=use_cross_attn,
+                    causal_gate=gate_mode == "causal"
                 )
             )
 
         # 编码器和解码器
         self.encoder_layers = nn.ModuleList(encoder_layers)
         self.decoder_layers = nn.ModuleList(decoder_layers)
+        self.register_load_state_dict_post_hook(_sync_gate_config)
         
         # 最终层归一化：RMSNorm 替代 LayerNorm
         self.encoder_norm = RMSNorm(config.d_model)
