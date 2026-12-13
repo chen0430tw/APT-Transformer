@@ -365,6 +365,12 @@ class CovarianceConfig:
     prune_load: float = 0.15       # 专家路由份额 < prune_load / E 视为闲置
     merge_sim: float = 0.95        # 两个专家输出平均余弦相似度 > 此值视为冗余
     enable_ratio: float = 0.5      # 关闭的连接 |∂L/∂c| ≥ 对角连接中位数 × 此值时开启
+    enable_min_abs: float = 1e-6   # 且 |∂L/∂c| 不低于此绝对值: 梯度消失时对角中位数接近 0 (1B 曾为 1e-14),
+                                   # 只看比例的话任何连接都会过关
+    vanish_alarm: float = 1e-6     # 梯度消失报警: 各层输入 (第 1 ~ L-1 行) 对角 |∂L/∂c| 的中位数低于此值, 0 = 不检查。
+                                   # 正常训练为 1e-3 ~ 1e-1; 1B stage1 在第 2000 步跌到 1e-11, 之后底层再也学不到东西
+    vanish_patience: int = 2       # 连续几次反思都低于阈值才报警 (排除单次波动)
+    vanish_stop: bool = True       # 报警后训练循环存检查点并停止; False = 只记录
     prune_coef: float = 0.02       # 非对角连接 |c| 与 |c·∂L/∂c| 都很小时关闭
     auto_off_ratio: float = 0.01   # 自生成分支重要度 < 本层注意力重要度 × 此值时关闭
     tabu_reflections: int = 3      # 被回退的改动在之后多少次反思内不再提出
@@ -665,9 +671,10 @@ class CovarianceOperator:
             diag = sorted(abs(g[k][k]) for k in range(L + 1))
             ref = diag[len(diag) // 2]
             best = None
+            floor = max(cfg.enable_ratio * ref, cfg.enable_min_abs)
             for r in range(L + 1):
                 for c in range(r):
-                    if mask[r][c] == 0 and abs(g[r][c]) >= cfg.enable_ratio * ref:
+                    if mask[r][c] == 0 and abs(g[r][c]) >= floor:
                         if best is None or abs(g[r][c]) > best[0]:
                             best = (abs(g[r][c]), r, c)
             if best:
@@ -757,6 +764,8 @@ class CovarianceController:
         self.pending: Optional[_Pending] = None
         self.tabu: Dict[str, int] = {}               # change.key → 解禁的反思序号
         self.n_reflect = 0
+        self.n_vanish = 0                            # 连续几次反思梯度消失
+        self.alarm: Optional[Dict[str, Any]] = None  # 报警后由训练循环决定停不停
         self.gen = torch.Generator().manual_seed(cfg.seed)
         self.log_path = os.path.join(output_dir, "covariance_log.jsonl")
         os.makedirs(output_dir, exist_ok=True)
@@ -826,6 +835,7 @@ class CovarianceController:
         self.history.append((step, self.tau, ev["loss"]))
         intra = self.operator.intra(self.model, ev)
         self._log({"event": "reflect", "step": step, "loss": ev["loss"], "evidence": ev, "intra": intra})
+        self._check_vanish(step, ev)
         if intra:
             self._log({"event": "intra", "step": step, "level": "intra", "changes": intra})
             self._structure_changed()
@@ -836,6 +846,24 @@ class CovarianceController:
                 continue
             self._apply(step, ch, ev["loss"], optimizer)
             break
+
+    def _check_vanish(self, step: int, ev: Dict[str, Any]) -> None:
+        """各层输入的对角 |∂L/∂c| = |<∂L/∂x_i, x_i>|: 中位数接近 0 说明梯度传不到这些层。
+        不看第 0 行 (词嵌入) 和最后一行 (输出前有归一化, 对缩放不敏感, 恒接近 0)。"""
+        g = ev.get("link_g")
+        if self.cfg.vanish_alarm <= 0 or g is None or len(g) < 3:
+            return
+        diag = sorted(abs(g[i][i]) for i in range(1, len(g) - 1))
+        med = diag[len(diag) // 2]
+        self.n_vanish = self.n_vanish + 1 if med < self.cfg.vanish_alarm else 0
+        if self.n_vanish >= self.cfg.vanish_patience and self.alarm is None:
+            self.alarm = {"event": "alarm", "step": step, "kind": "gradient_vanish", "median_diag_grad": med,
+                          "threshold": self.cfg.vanish_alarm, "consecutive": self.n_vanish,
+                          "diag": [abs(g[i][i]) for i in range(len(g))]}
+            self._log(self.alarm)
+            if self.logger is not None:
+                self.logger.error(f"[协变] 梯度消失: 连续 {self.n_vanish} 次反思, 各层输入的对角 |∂L/∂c| 中位数 "
+                                  f"{med:.1e} < {self.cfg.vanish_alarm:.0e}, 底层基本学不到东西")
 
     def _apply(self, step: int, ch: Change, loss_before: float, optimizer) -> None:
         model = self.model

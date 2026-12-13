@@ -4,6 +4,7 @@ torchaudio>=2.2
 torchvision>=0.17
 transformers>=4.45
 datasets>=3.0
+zstandard>=0.22  # Chinese-C4 等 .jsonl.zst 数据集需要; 缺了 datasets 报 Compression type zstd not supported
 accelerate>=1.0
 evaluate>=0.4
 huggingface-hub>=0.23  # HuggingFace Hub集成

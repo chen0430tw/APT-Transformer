@@ -590,10 +590,43 @@ class _CausalGateMixin:
 
 
 def _sync_gate_config(model, _incompatible_keys) -> None:
-    """load_state_dict 之后让 config 与实际门控方式一致"""
+    """load_state_dict 之后让 config 与实际门控方式、归一化位置一致"""
     causal = getattr(model.decoder_layers[0].self_attn, "causal_gate", None) if len(model.decoder_layers) else None
     if causal is not None:
         model.config.autopoietic_gate = "causal" if causal else "mean"
+    pre = getattr(model.decoder_layers[0], "pre_norm", None) if len(model.decoder_layers) else None
+    if pre is not None:
+        model.config.norm_position = "pre" if pre else "post"
+
+
+class _NormPositionMixin:
+    """层内归一化的位置随权重一起保存 (pre_norm_flag), 各条加载路径都不用另外传参。
+
+    post-norm: x = norm(x + f(x)), APT 原来的写法; pre-norm: x = x + f(norm(x))。
+    post-norm 里分支输出远大于残差时, 跳连几乎被淹没, 深层的梯度传不回底层 (1B stage1 实测每层缩小 5 ~ 10 倍)。
+    权重里有 norm1 却没有 pre_norm_flag = 加这个选项之前的检查点, 都是 post-norm。
+    """
+
+    def _init_norm_position(self, pre: bool) -> None:
+        self.pre_norm = bool(pre)  # 前向用 python bool
+        self.register_buffer("pre_norm_flag", torch.tensor(int(self.pre_norm), dtype=torch.uint8))
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        key = prefix + "pre_norm_flag"
+        if key in destination:
+            destination[key] = torch.full_like(destination[key], int(self.pre_norm))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        key = prefix + "pre_norm_flag"
+        if "pre_norm_flag" in self._buffers:
+            if key not in state_dict and f"{prefix}norm1.weight" in state_dict:
+                state_dict[key] = torch.zeros((), dtype=torch.uint8)
+                if self.pre_norm:
+                    warnings.warn("检查点没有 pre_norm_flag, 是 post-norm 训练的旧模型: 按 post-norm 加载。")
+            if key in state_dict:
+                self.pre_norm = bool(int(state_dict[key]))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
 
 class MoEFFN(_CausalGateMixin, nn.Module):
@@ -999,7 +1032,7 @@ class AutopoieticAttention(_CausalGateMixin, nn.Module):
 
         return out, attn_weights
 
-class APTEncoderLayer(nn.Module):
+class APTEncoderLayer(_NormPositionMixin, nn.Module):
     """
     APT编码器层
     集成自生成注意力机制 + 左旋平滑残差连接 + MoE-Ready FFN
@@ -1041,8 +1074,10 @@ class APTEncoderLayer(nn.Module):
         moe_capacity_factor: float = 1.25,
         moe_shared_expert: bool = True,
         moe_noisy_gating: bool = True,
+        pre_norm: bool = False,  # True = x + f(norm(x)); False = norm(x + f(x)) (原写法)
     ):
         super().__init__()
+        self._init_norm_position(pre_norm)
         self.use_rmsnorm = use_rmsnorm
         self.use_swiglu = use_swiglu
 
@@ -1146,11 +1181,13 @@ class APTEncoderLayer(nn.Module):
         返回:
             output: 编码器层输出
         """
+        pre = self.pre_norm
         # 🚀 自注意力子层（左旋平滑残差连接）
+        h = self.norm1(src) if pre else src
         src2, _ = self.self_attn(
-            query=src,
-            key=src,
-            value=src,
+            query=h,
+            key=h,
+            value=h,
             attn_mask=src_mask,
             key_padding_mask=src_key_padding_mask
         )
@@ -1161,10 +1198,11 @@ class APTEncoderLayer(nn.Module):
         else:
             src = src + src2_dropout
 
-        src = self.norm1(src)
+        if not pre:
+            src = self.norm1(src)
 
         # 🚀 前馈网络子层（MoE-Ready: 返回 (output, aux_loss)）
-        src2, aux_loss = self.ffn(src)
+        src2, aux_loss = self.ffn(self.norm2(src) if pre else src)
         self._aux_loss = aux_loss
         src2_dropout = self.dropout2(src2)
 
@@ -1173,12 +1211,13 @@ class APTEncoderLayer(nn.Module):
         else:
             src = src + src2_dropout
 
-        src = self.norm2(src)
+        if not pre:
+            src = self.norm2(src)
 
         return src
 
 
-class APTDecoderLayer(nn.Module):
+class APTDecoderLayer(_NormPositionMixin, nn.Module):
     """
     APT解码器层
     集成自生成注意力机制 + 左旋平滑残差连接 + MoE-Ready FFN
@@ -1225,8 +1264,10 @@ class APTDecoderLayer(nn.Module):
         moe_shared_expert: bool = True,
         moe_noisy_gating: bool = True,
         causal_gate: bool = True,  # 序列级门控只看当前位置及之前
+        pre_norm: bool = False,  # True = x + f(norm(x)); False = norm(x + f(x)) (原写法)
     ):
         super().__init__()
+        self._init_norm_position(pre_norm)
         self.use_rmsnorm = use_rmsnorm
         self.use_swiglu = use_swiglu
         self.use_cross_attn = use_cross_attn
@@ -1368,11 +1409,13 @@ class APTDecoderLayer(nn.Module):
         返回:
             output: 解码器层输出
         """
+        pre = self.pre_norm
         # 🚀 自注意力子层（左旋平滑残差连接）
+        h = self.norm1(tgt) if pre else tgt
         tgt2, _ = self.self_attn(
-            query=tgt,
-            key=tgt,
-            value=tgt,
+            query=h,
+            key=h,
+            value=h,
             attn_mask=tgt_mask,
             key_padding_mask=tgt_key_padding_mask
         )
@@ -1383,7 +1426,8 @@ class APTDecoderLayer(nn.Module):
         else:
             tgt = tgt + tgt2_dropout
 
-        tgt = self.norm1(tgt)
+        if not pre:
+            tgt = self.norm1(tgt)
 
         # 🚀 编码器-解码器注意力子层（旁路式：memory=None 或 use_cross_attn=False 时跳过）
         do_cross = (
@@ -1393,7 +1437,7 @@ class APTDecoderLayer(nn.Module):
         )
         if do_cross:
             tgt2, _ = self.multihead_attn(
-                query=tgt,
+                query=self.norm2(tgt) if pre else tgt,
                 key=memory,
                 value=memory,
                 attn_mask=memory_mask,
@@ -1406,10 +1450,11 @@ class APTDecoderLayer(nn.Module):
             else:
                 tgt = tgt + tgt2_dropout
 
-            tgt = self.norm2(tgt)
+            if not pre:
+                tgt = self.norm2(tgt)
 
         # 🚀 前馈网络子层（MoE-Ready: 返回 (output, aux_loss)）
-        tgt2, aux_loss = self.ffn(tgt)
+        tgt2, aux_loss = self.ffn(self.norm3(tgt) if pre else tgt)
         self._aux_loss = aux_loss
         tgt2_dropout = self.dropout3(tgt2)
 
@@ -1418,7 +1463,8 @@ class APTDecoderLayer(nn.Module):
         else:
             tgt = tgt + tgt2_dropout
 
-        tgt = self.norm3(tgt)
+        if not pre:
+            tgt = self.norm3(tgt)
 
         return tgt
 
@@ -1476,6 +1522,9 @@ class APTModelConfiguration:
         # decoder 门控的取均值方式: "causal"=只看当前位置及之前; "mean"=整段 (会泄漏后文, 仅供旧检查点)。
         # 加载权重时以权重里的标记为准; encoder 是双向的, 始终用整段均值
         autopoietic_gate: str = "causal",
+        # 层内归一化位置: "post" = norm(x + f(x)) (原写法, 默认); "pre" = x + f(norm(x)), 深层模型更稳。
+        # 加载权重时以权重里的标记为准, 旧检查点都是 post
+        norm_position: str = "post",
         base_lr: float = 3e-5,  # 基准学习率(用于动态参数调整)
         batch_first: bool = True,  # 是否使用batch_first格式
         pad_token_id: int = 0,  # 填充token ID
@@ -1527,6 +1576,7 @@ class APTModelConfiguration:
         self.sr_ratio = sr_ratio
         self.use_autopoietic = use_autopoietic
         self.autopoietic_gate = autopoietic_gate
+        self.norm_position = norm_position
         self.base_lr = base_lr
         self.batch_first = batch_first
         self.pad_token_id = pad_token_id
@@ -1641,6 +1691,10 @@ class APTModel(nn.Module):
         gate_mode = getattr(config, "autopoietic_gate", "causal")
         if gate_mode not in ("causal", "mean"):
             raise ValueError(f"autopoietic_gate 只能是 causal / mean, 收到 {gate_mode!r}")
+        norm_position = getattr(config, "norm_position", "post")
+        if norm_position not in ("pre", "post"):
+            raise ValueError(f"norm_position 只能是 pre / post, 收到 {norm_position!r}")
+        pre_norm = norm_position == "pre"
         use_dbc_dac = getattr(config, "use_dbc_dac", False)
         rank_ratio_proj = getattr(config, "rank_ratio_proj", 0.1)
         rank_ratio_res = getattr(config, "rank_ratio_res", 0.05)
@@ -1704,7 +1758,8 @@ class APTModel(nn.Module):
                     moe_top_k=moe_top_k,
                     moe_capacity_factor=moe_capacity_factor,
                     moe_shared_expert=moe_shared_expert,
-                    moe_noisy_gating=moe_noisy_gating)
+                    moe_noisy_gating=moe_noisy_gating,
+                    pre_norm=pre_norm)
             )
 
         # 创建解码器层
@@ -1744,7 +1799,8 @@ class APTModel(nn.Module):
                     moe_capacity_factor=moe_capacity_factor,
                     moe_shared_expert=moe_shared_expert,
                     moe_noisy_gating=moe_noisy_gating,
-                    causal_gate=gate_mode == "causal")
+                    causal_gate=gate_mode == "causal",
+                    pre_norm=pre_norm)
             )
         
         # 编码器和解码器

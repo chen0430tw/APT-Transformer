@@ -280,7 +280,8 @@ MODEL_REGISTRY: Dict[str, Tuple[str, str]] = {
 
 
 def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
-                 num_layers: int, max_seq_len: int, decoder_only_weights: bool = False) -> nn.Module:
+                 num_layers: int, max_seq_len: int, decoder_only_weights: bool = False,
+                 norm_position: str = "post") -> nn.Module:
     """
     根据架构名称创建模型。
 
@@ -288,9 +289,12 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
     其他模型直接用关键字参数。
     decoder_only_weights: 仅 APT。True = 只建 decoder-only 前向用到的权重 (不建 encoder 层和 cross-attn,
         这些在 LM 训练里从不参与前向); 默认 False 是旧结构, 旧检查点按它保存。
+    norm_position: 仅 APT。"post" = norm(x + f(x)) (原写法); "pre" = x + f(norm(x))。
     """
     if decoder_only_weights and arch != "apt":
         raise ValueError(f"decoder_only_weights 只支持 --model-arch apt, 当前 {arch}")
+    if norm_position != "post" and arch != "apt":
+        raise ValueError(f"norm_position={norm_position!r} 只支持 --model-arch apt, 当前 {arch}")
     if arch not in MODEL_REGISTRY:
         raise ValueError(
             f"未知模型架构: {arch}, 可选: {list(MODEL_REGISTRY.keys())}"
@@ -312,6 +316,7 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
             num_decoder_layers=num_layers,
             max_seq_len=max_seq_len,
             **({"decoder_only_weights": True} if decoder_only_weights else {}),
+            **({"norm_position": norm_position} if norm_position != "post" else {}),
         )
         model = model_cls(config)
     elif arch == "gpt5":
@@ -428,7 +433,8 @@ def create_model_from_config(mc: dict) -> nn.Module:
     读 quickcook 检查点的脚本都应该用它, 不要自己按位置参数调 create_model, 否则会漏掉结构开关。
     """
     return create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"], mc["num_layers"],
-                        mc["max_seq_len"], decoder_only_weights=bool(mc.get("decoder_only_weights", False)))
+                        mc["max_seq_len"], decoder_only_weights=bool(mc.get("decoder_only_weights", False)),
+                        norm_position=mc.get("norm_position", "post"))
 
 
 # ============================================================================
@@ -1553,11 +1559,14 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
         # 分布式: 在多进程中按 rank 跳过
         rank: int = 0,
         world_size: int = 1,
+        # 有配比的数据源连不上时: False (默认) = 报错停止; True = 跳过, 其余数据源按比例放大
+        allow_missing_sources: bool = False,
     ):
         super().__init__()
         self.tokenizer = tokenizer
         self.max_seq_len = max_seq_len
         self.seed = seed
+        self.allow_missing_sources = bool(allow_missing_sources)
         self.buffer_size = buffer_size
         self.rank = rank
         self.world_size = world_size
@@ -1893,7 +1902,18 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
             self._stream_factories[name] = connect_fn
             logger.info(f"{label} 流式数据集已连接")
         except Exception as e:
-            logger.warning(f"{label} 连接失败, 跳过: {e}")
+            self._source_failed(label, weight, e)
+
+    def _source_failed(self, label: str, weight: float, err: Exception) -> None:
+        """有配比的数据源连接失败。静默跳过会让其余数据源按比例放大, 数据配比与预设不符
+        (1B 那次缺 zstandard, Chinese-C4 全程没加载, 日志里只有一行警告), 所以默认报错。"""
+        if self.allow_missing_sources:
+            logger.warning(f"{label} 连接失败, 跳过 (配比 {weight} 由其余数据源按比例分摊): {err}")
+            return
+        raise RuntimeError(
+            f"{label} 连接失败 (配比 {weight}): {err}。"
+            f"跳过它会让其余数据源按比例放大; 确认要跳过就加 --allow-missing-sources"
+        ) from err
 
     def __iter__(self) -> Iterator[Dict[str, torch.Tensor]]:
         """
@@ -1944,7 +1964,7 @@ class InterleavedStreamDataset(torch.utils.data.IterableDataset):
                 self._stream_factories[src_name] = connect
                 logger.info(f"{label} [顺序遍历] 已连接")
             except Exception as e:
-                logger.warning(f"{label} 连接失败, 跳过: {e}")
+                self._source_failed(label, w, e)
 
         # --- C4 (en): 始终 interleaved ---
         if self.use_c4 and self.weights.get("c4_en", 0) > 0:
@@ -3701,6 +3721,16 @@ class QuickCookTrainer:
                         # 协变: 反思 → 协变 → 复评 (结构改动后同步优化器的参数集合)
                         if self.covariance is not None:
                             self.covariance.on_step(self.global_step, optimizer)
+                            if self.covariance.alarm is not None and self.covariance.cfg.vanish_stop:
+                                self._save_checkpoint(
+                                    optimizer, scheduler,
+                                    {"loss": running_loss, "step": self.global_step, "alarm": self.covariance.alarm["kind"]},
+                                    compress=self._compress_checkpoints,
+                                    save_optimizer_state=self._save_optimizer_state,
+                                )
+                                raise RuntimeError(
+                                    f"[协变] 第 {self.global_step} 步梯度消失报警, 已保存检查点并停止训练 "
+                                    f"(详见 covariance_log.jsonl 的 alarm 记录; 只报警不停加 --cov-vanish-warn-only)")
 
                         # VA100 信号采集 (每步记录 loss 和显存)
                         if self._va100_signal is not None:
@@ -4357,6 +4387,8 @@ def parse_args():
     parser.add_argument("--no-mc4", action="store_true",
                         help="不使用 Chinese-C4 (中文, 替代旧版 mC4)")
     parser.add_argument("--no-fineweb", action="store_true", help="不使用 FineWeb")
+    parser.add_argument("--allow-missing-sources", action="store_true",
+                        help="有配比的数据源连接失败时跳过 (其余数据源按比例放大); 默认报错停止")
     parser.add_argument("--use-wiki", action="store_true",
                         help="启用 Wikipedia 数据集 (omarkamali/wikipedia-monthly)")
     parser.add_argument("--use-arxiv", action="store_true",
@@ -4492,6 +4524,9 @@ def parse_args():
     parser.add_argument("--apt-legacy-weights", action="store_true",
                         help="APT 新模型仍按旧结构建 (含 encoder 层和每层 cross-attn, LM 训练里从不参与前向)。"
                              "默认只建 decoder-only 用到的权重; --resume 时一律按检查点的结构, 此选项无效")
+    parser.add_argument("--norm-position", choices=["post", "pre"], default="post",
+                        help="APT 层内归一化位置: post = norm(x + f(x)) (原写法); pre = x + f(norm(x)), 深层 (如 24 层 1B) 更稳。"
+                             "--resume 时一律按检查点, 此选项无效")
 
     # --- 训练超参 ---
     parser.add_argument("--epochs", type=int, default=1, help="训练轮数")
@@ -4569,6 +4604,10 @@ def parse_args():
     cov.add_argument("--cov-cost-coef", type=float, default=0.02,
                      help="增加计算量的改动每 +100%% 计算量要求的额外损失下降 (nats)")
     cov.add_argument("--cov-no-upcycle", action="store_true", help="不把 dense FFN 拆成专家")
+    cov.add_argument("--cov-vanish-alarm", type=float, default=1e-6,
+                     help="梯度消失报警阈值: 连续 2 次反思各层输入的对角 |∂L/∂c| 中位数低于它就报警 (0 = 不检查)")
+    cov.add_argument("--cov-vanish-warn-only", action="store_true",
+                     help="梯度消失报警后只记录不停止 (默认存检查点并停止)")
     parser.add_argument("--resume-weights-only", action="store_true",
                         help="--resume 时只加载模型权重，优化器 / 学习率调度 / 步数全部从头开始 "
                              "(用于换数据的下一阶段课程训练)。默认: 断点续训，恢复步数与学习率调度，"
@@ -4898,6 +4937,11 @@ def main():
         _decoder_only_weights = bool((_resume_ckpt.get("model_config") or {}).get("decoder_only_weights", False))
     else:
         _decoder_only_weights = args.model_arch == "apt" and not args.apt_legacy_weights
+    # 归一化位置: 续训按检查点 (权重里另有 pre_norm_flag, 加载时以它为准); 旧检查点没有这一项 = post
+    if _resume_ckpt is not None:
+        _norm_position = (_resume_ckpt.get("model_config") or {}).get("norm_position", "post")
+    else:
+        _norm_position = args.norm_position
     model = create_model(
         arch=args.model_arch,
         vocab_size=tokenizer.vocab_size,
@@ -4906,10 +4950,12 @@ def main():
         num_layers=args.num_layers,
         max_seq_len=args.max_seq_len,
         decoder_only_weights=_decoder_only_weights,
+        norm_position=_norm_position,
     )
     if rank == 0 and args.model_arch == "apt":
         logger.info("APT 结构: " + ("只建 decoder-only 用到的权重" if _decoder_only_weights
-                                    else "旧结构 (含不参与前向的 encoder 层和 cross-attn)"))
+                                    else "旧结构 (含不参与前向的 encoder 层和 cross-attn)")
+                    + f", 层内归一化 {_norm_position}-norm")
 
     # --- 协变结构: 检查点里记录了协变改造后的结构时先照着改, 否则权重形状对不上 ---
     _cov_spec = (_resume_ckpt.get("model_config") or {}).get("covariance_structure") if _resume_ckpt else None
@@ -5250,6 +5296,7 @@ def main():
             seed=args.seed,
             rank=rank,
             world_size=world_size,
+            allow_missing_sources=args.allow_missing_sources,
         )
 
     # DataLoader 并行度: Blackwell 自动覆盖; 其余场景遵从 CLI 参数 (默认 0)
@@ -5266,6 +5313,7 @@ def main():
             review_steps=args.cov_review_steps,
             max_experts=args.cov_max_experts, max_total_experts=args.cov_max_total_experts,
             cost_coef=args.cov_cost_coef, upcycle=not args.cov_no_upcycle, seed=args.seed,
+            vanish_alarm=args.cov_vanish_alarm, vanish_stop=not args.cov_vanish_warn_only,
         )
         # 结构改动会让 torch.compile 重新编译; 放宽缓存上限, 避免改动几次后退回 eager
         try:
@@ -5310,6 +5358,7 @@ def main():
             "num_layers": args.num_layers,
             "max_seq_len": args.max_seq_len,
             **({"decoder_only_weights": True} if _decoder_only_weights else {}),
+            **({"norm_position": _norm_position} if _norm_position != "post" else {}),
             **({"covariance_structure": _cov_spec} if _cov_spec else {}),
         },
         covariance_config=_cov_config,
