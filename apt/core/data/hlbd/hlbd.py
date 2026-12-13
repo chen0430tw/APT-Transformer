@@ -8,10 +8,10 @@ HLBD (Hierarchical Language Bootstrapping Dataset) 训练和评估模块
 
 用法:
     # 训练模式
-    python -m apt_model.hlbd --hlbd-path 分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20
+    python -m apt.core.data.hlbd --hlbd-path 分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20
 
     # 评估模式
-    python -m apt_model.hlbd --hlbd-path 分层语言启蒙数据集.txt --output-dir apt_hlbd_model --evaluate-only
+    python -m apt.core.data.hlbd --hlbd-path 分层语言启蒙数据集.txt --output-dir apt_hlbd_model --evaluate-only
 """
 
 import os
@@ -70,19 +70,19 @@ def parse_args():
         epilog="""
 示例:
   # 训练20个epoch
-  python -m apt_model.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20
+  python -m apt.core.data.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20
 
   # 仅评估已训练模型
-  python -m apt_model.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --evaluate-only
+  python -m apt.core.data.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --evaluate-only
 
   # 使用GPU训练
-  python -m apt_model.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20 --device cuda
+  python -m apt.core.data.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20 --device cuda
 
   # 自定义批次大小和学习率
-  python -m apt_model.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20 --batch-size 16 --lr 5e-5
+  python -m apt.core.data.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20 --batch-size 16 --lr 5e-5
 
   # 启用资源监控和详细输出
-  python -m apt_model.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20 --monitor-resources --verbose
+  python -m apt.core.data.hlbd --hlbd-path apt_model/分层语言启蒙数据集.txt --output-dir apt_hlbd_model --epochs 20 --monitor-resources --verbose
         """
     )
 

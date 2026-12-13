@@ -21,27 +21,27 @@ python -c "from apt.core.config import load_profile; ..."  # ✅ 工作正常
 
 ```bash
 # 基础命令
-python -m apt_model --help          # ✅ 显示帮助 + 迁移指南
-python -m apt_model chat            # ✅ 启动聊天（需要模型）
-python -m apt_model train           # ✅ 重定向到 quickstart.py
+python -m apt --help          # ✅ 显示帮助 + 迁移指南
+python -m apt chat            # ✅ 启动聊天（需要模型）
+python -m apt train           # ✅ 重定向到 quickstart.py
 
 # WebUI
-python -m apt_model.webui.app       # ✅ 显示状态（需要 gradio）
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints  # ✅ 工作
+python -m apt.apps.webui.app       # ✅ 显示状态（需要 gradio）
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints  # ✅ 工作
 
 # API
-python -m apt_model.api.server      # ✅ 显示状态（需要 fastapi）
-python -m apt_model.api.server --checkpoint-dir ./checkpoints  # ✅ 工作
+python -m apt.apps.api.server      # ✅ 显示状态（需要 fastapi）
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints  # ✅ 工作
 ```
 
 ## 📋 命令行为说明
 
-### 1. `python -m apt_model --help`
+### 1. `python -m apt --help`
 - ✅ **状态**: 完全可用
 - **行为**: 显示帮助信息和 APT 2.0 迁移指南
 - **输出**: 清晰的命令列表和推荐方式
 
-### 2. `python -m apt_model chat`
+### 2. `python -m apt chat`
 - ✅ **状态**: 可用（需要训练模型）
 - **行为**:
   - 检查是否有训练好的模型
@@ -49,14 +49,14 @@ python -m apt_model.api.server --checkpoint-dir ./checkpoints  # ✅ 工作
   - 如果有，启动交互式对话
 - **依赖**: 训练好的模型在 checkpoints/
 
-### 3. `python -m apt_model train`
+### 3. `python -m apt train`
 - ✅ **状态**: 可用（重定向到新系统）
 - **行为**:
   - 接受 --epochs, --batch-size, --data 参数
   - 自动重定向到 `python quickstart.py`
   - 保持参数兼容性
 
-### 4. `python -m apt_model.webui.app`
+### 4. `python -m apt.apps.webui.app`
 - ✅ **状态**: 可用（需要可选依赖）
 - **行为**:
   - 尝试从 apt.apps.webui 导入
@@ -64,7 +64,7 @@ python -m apt_model.api.server --checkpoint-dir ./checkpoints  # ✅ 工作
   - 显示清晰的错误消息和下一步操作
 - **依赖**: `pip install gradio fastapi uvicorn`
 
-### 5. `python -m apt_model.api.server`
+### 5. `python -m apt.apps.api.server`
 - ✅ **状态**: 可用（需要可选依赖）
 - **行为**:
   - 尝试从 apt.apps.api 导入
@@ -82,7 +82,7 @@ python -m apt_model.api.server --checkpoint-dir ./checkpoints  # ✅ 工作
 4. ✅ **保持向后兼容** - 至少到 2026-07-22
 
 ### 功能状态
-- **核心 CLI** (`python -m apt_model`): ✅ 完全恢复
+- **核心 CLI** (`python -m apt`): ✅ 完全恢复
 - **WebUI**: ⚠️ 需要额外依赖（gradio）
 - **API**: ⚠️ 需要额外依赖（fastapi）
 - **训练功能**: ✅ 通过 quickstart.py 完全可用
@@ -106,8 +106,8 @@ trainer.train()
 ### 旧项目（兼容期）
 ```bash
 # 旧命令仍然可用，但会显示弃用警告
-python -m apt_model train --epochs 20
-python -m apt_model chat
+python -m apt train --epochs 20
+python -m apt chat
 ```
 
 ## 📊 测试结果
@@ -115,11 +115,11 @@ python -m apt_model chat
 所有命令已测试通过：
 
 ```bash
-✅ python -m apt_model --help                    # 显示帮助
-✅ python -m apt_model chat                      # 启动聊天
-✅ python -m apt_model train                     # 重定向训练
-✅ python -m apt_model.webui.app                 # WebUI 入口
-✅ python -m apt_model.api.server                # API 入口
+✅ python -m apt --help                    # 显示帮助
+✅ python -m apt chat                      # 启动聊天
+✅ python -m apt train                     # 重定向训练
+✅ python -m apt.apps.webui.app                 # WebUI 入口
+✅ python -m apt.apps.api.server                # API 入口
 ✅ python quickstart.py --list-profiles          # APT 2.0 CLI
 ✅ python quickstart.py --profile lite --demo    # APT 2.0 演示
 ```

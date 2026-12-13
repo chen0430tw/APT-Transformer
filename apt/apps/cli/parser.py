@@ -40,16 +40,16 @@ def parse_arguments():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python -m apt_model train                    - Train model with default parameters
-  python -m apt_model train --epochs 10        - Train for 10 epochs
-  python -m apt_model train --force-cpu        - Force CPU training
-  python -m apt_model train --language zh      - Train with Chinese language
-  python -m apt_model train --tokenizer-type chinese-char  - Use Chinese character tokenizer
-  python -m apt_model test                     - Test model
-  python -m apt_model chat                     - Interactive chat with model
-  python -m apt_model chat --temperature 0.9   - Chat with higher temperature
-  python -m apt_model train --language en_US   - Use English interface
-  python -m apt_model evaluate                 - Evaluate model performance
+  python -m apt train                    - Train model with default parameters
+  python -m apt train --epochs 10        - Train for 10 epochs
+  python -m apt train --force-cpu        - Force CPU training
+  python -m apt train --language zh      - Train with Chinese language
+  python -m apt train --tokenizer-type chinese-char  - Use Chinese character tokenizer
+  python -m apt test                     - Test model
+  python -m apt chat                     - Interactive chat with model
+  python -m apt chat --temperature 0.9   - Chat with higher temperature
+  python -m apt train --language en_US   - Use English interface
+  python -m apt evaluate                 - Evaluate model performance
 """,
         add_help=True
     )

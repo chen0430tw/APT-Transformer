@@ -135,7 +135,7 @@ class CommandTester:
         self.total_tests += 1
 
         # 构建完整命令
-        cmd_parts = [sys.executable, "-m", "apt_model", command]
+        cmd_parts = [sys.executable, "-m", "apt", command]
 
         if check_help:
             cmd_parts.append("--help")

@@ -177,7 +177,7 @@ APT-Transformer提供了完整的APX命令行工具：
 
 ```bash
 # 使用CLI命令（推荐）
-python -m apt_model pack-apx \
+python -m apt pack-apx \
   --src /path/to/model \
   --out model.apx \
   --name my-model \
@@ -187,7 +187,7 @@ python -m apt_model pack-apx \
 ### 检测模型框架
 
 ```bash
-python -m apt_model detect-framework --src /path/to/model
+python -m apt detect-framework --src /path/to/model
 ```
 
 输出示例：
@@ -198,7 +198,7 @@ python -m apt_model detect-framework --src /path/to/model
 ### 自动检测模型能力
 
 ```bash
-python -m apt_model detect-capabilities --src /path/to/model
+python -m apt detect-capabilities --src /path/to/model
 ```
 
 输出示例：
@@ -212,7 +212,7 @@ python -m apt_model detect-capabilities --src /path/to/model
 ### 查看APX包信息
 
 ```bash
-python -m apt_model apx-info --apx model.apx
+python -m apt apx-info --apx model.apx
 ```
 
 输出示例：
@@ -334,7 +334,7 @@ python scripts/apx_converter.py \
   --add-test
 
 # 2. 查看包信息
-python -m apt_model apx-info --apx bert.apx
+python -m apt apx-info --apx bert.apx
 
 # 3. 使用模型
 python -c "
@@ -442,7 +442,7 @@ python scripts/apx_converter.py --src ./model --out model-v2.0.0.apx --name mode
 
 ```bash
 # pack-apx命令
-python -m apt_model pack-apx \
+python -m apt pack-apx \
   --src PATH              # 源模型目录
   --out PATH              # 输出.apx路径
   --name NAME             # 模型名称
@@ -450,15 +450,15 @@ python -m apt_model pack-apx \
   [其他参数同apx_converter.py]
 
 # detect-capabilities命令
-python -m apt_model detect-capabilities \
+python -m apt detect-capabilities \
   --src PATH              # 源模型目录
 
 # detect-framework命令
-python -m apt_model detect-framework \
+python -m apt detect-framework \
   --src PATH              # 源模型目录
 
 # apx-info命令
-python -m apt_model apx-info \
+python -m apt apx-info \
   --apx PATH              # APX文件路径
 ```
 

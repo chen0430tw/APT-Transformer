@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-apt_model - APT CLI entry point
+apt - APT CLI entry point (原 python -m apt_model)
 
 Command-line interface for APT Model training and inference.
 
 Usage:
-    python -m apt_model chat        # Interactive chat
-    python -m apt_model train       # Training
-    python -m apt_model --help      # Show help
+    python -m apt chat        # Interactive chat
+    python -m apt train       # Training
+    python -m apt --help      # Show help
 
 Alternative entry points:
     python quickstart.py            # Quick start with profiles
@@ -97,8 +97,8 @@ def show_help():
                      • full     - All features + Virtual Blackwell
 
 🌐 WEB SERVICES:
-  python -m apt_model.webui.app --checkpoint-dir ./checkpoints
-  python -m apt_model.api.server --checkpoint-dir ./checkpoints
+  python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
+  python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -124,45 +124,45 @@ def show_help():
 💡 EXAMPLES:
 
   Basic Training:
-    python -m apt_model train --epochs 50
-    python -m apt_model train --profile pro --epochs 100
+    python -m apt train --epochs 50
+    python -m apt train --profile pro --epochs 100
 
   Fine-tuning:
-    python -m apt_model fine-tune --model-path ./pretrained --profile standard
+    python -m apt fine-tune --model-path ./pretrained --profile standard
 
   Chat:
-    python -m apt_model chat --temperature 0.9
+    python -m apt chat --temperature 0.9
 
   APX Packaging (🆕 NEW):
-    python -m apt_model pack-apx --src ./my_model --out model.apx
-    python -m apt_model detect-capabilities --src ./my_model
-    python -m apt_model apx-info --apx model.apx
+    python -m apt pack-apx --src ./my_model --out model.apx
+    python -m apt detect-capabilities --src ./my_model
+    python -m apt apx-info --apx model.apx
 
   Advanced Technical Features (🆕 NEW):
-    python -m apt_model train-moe --num-experts 8 --top-k 2
-    python -m apt_model blackwell-simulate --num-gpus 100000
-    python -m apt_model aim-memory --checkpoint ./model --context-size 128k
-    python -m apt_model npu-accelerate --backend ascend
-    python -m apt_model rag-query --query "What is transformers?" --kg-mode
-    python -m apt_model quantize-mxfp4 --model-path ./my_model
+    python -m apt train-moe --num-experts 8 --top-k 2
+    python -m apt blackwell-simulate --num-gpus 100000
+    python -m apt aim-memory --checkpoint ./model --context-size 128k
+    python -m apt npu-accelerate --backend ascend
+    python -m apt rag-query --query "What is transformers?" --kg-mode
+    python -m apt quantize-mxfp4 --model-path ./my_model
 
   RL Training (Alignment) (🆕 NEW):
-    python -m apt_model train-rlhf --model-path ./my_model --ppo-epochs 4
-    python -m apt_model train-dpo --model-path ./my_model --beta 0.1
-    python -m apt_model train-grpo --model-path ./my_model --group-size 4
-    python -m apt_model train-reward-model --model-path ./my_model
+    python -m apt train-rlhf --model-path ./my_model --ppo-epochs 4
+    python -m apt train-dpo --model-path ./my_model --beta 0.1
+    python -m apt train-grpo --model-path ./my_model --group-size 4
+    python -m apt train-reward-model --model-path ./my_model
 
   Training Backends (🆕 NEW):
-    python -m apt_model train-deepspeed --zero-stage 2 --num-gpus 4
-    python -m apt_model train-azure --subscription-id <ID> --workspace <WS>
-    python -m apt_model train-huggingface --wandb --fp16
+    python -m apt train-deepspeed --zero-stage 2 --num-gpus 4
+    python -m apt train-azure --subscription-id <ID> --workspace <WS>
+    python -m apt train-huggingface --wandb --fp16
 
   Export:
-    python -m apt_model export-ollama --model-path ./my_model
+    python -m apt export-ollama --model-path ./my_model
 
   Web Services:
-    python -m apt_model.webui.app --port 8080
-    python -m apt_model.api.server --api-key secret
+    python -m apt.apps.webui.app --port 8080
+    python -m apt.apps.api.server --api-key secret
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -172,36 +172,36 @@ def show_help():
      python quickstart.py --profile lite --demo
 
   2. APX Model Packaging - Portable model format
-     python -m apt_model pack-apx --src ./model --out model.apx
+     python -m apt pack-apx --src ./model --out model.apx
 
   3. Virtual Blackwell - GPU virtualization (100K+ GPUs)
-     python -m apt_model blackwell-simulate --num-gpus 100000
+     python -m apt blackwell-simulate --num-gpus 100000
 
   4. MoE (Mixture of Experts) - Multi-expert parallel computing
-     python -m apt_model train-moe --num-experts 8 --top-k 2
+     python -m apt train-moe --num-experts 8 --top-k 2
 
   5. MXFP4 Quantization - Microsoft-OpenAI 4-bit floating point
-     python -m apt_model quantize-mxfp4 --model-path ./my_model
+     python -m apt quantize-mxfp4 --model-path ./my_model
 
   6. AIM Memory - Advanced In-context Memory system
-     python -m apt_model aim-memory --context-size 128k
+     python -m apt aim-memory --context-size 128k
 
   7. NPU Acceleration - Support for Ascend, Kunlun, MLU, TPU
-     python -m apt_model npu-accelerate --backend ascend
+     python -m apt npu-accelerate --backend ascend
 
   8. RAG/KG-RAG - Retrieval Augmented Generation with KG
-     python -m apt_model rag-query --query "..." --kg-mode
+     python -m apt rag-query --query "..." --kg-mode
 
   9. RL Training (Alignment) - RLHF, DPO, GRPO for model alignment
-     python -m apt_model train-rlhf --model-path ./model
-     python -m apt_model train-dpo --model-path ./model
+     python -m apt train-rlhf --model-path ./model
+     python -m apt train-dpo --model-path ./model
 
   10. Training Backends - DeepSpeed, Azure ML, HuggingFace integration
-      python -m apt_model train-deepspeed --zero-stage 2 --num-gpus 4
-      python -m apt_model train-azure --subscription-id <ID>
+      python -m apt train-deepspeed --zero-stage 2 --num-gpus 4
+      python -m apt train-azure --subscription-id <ID>
 
   11. Auto-detection - Automatically detect model capabilities
-      python -m apt_model detect-capabilities --src ./model
+      python -m apt detect-capabilities --src ./model
 
   12. Domain-Driven Architecture - Model/TrainOps/vGPU/APX separation
       See: docs/ARCHITECTURE_2.0.md
@@ -225,7 +225,7 @@ def show_help():
 
 📚 DOCS: docs/CLI_STATUS.md | docs/ARCHITECTURE_2.0.md | docs/README.md
 
-For detailed help: python -m apt_model <command> --help
+For detailed help: python -m apt <command> --help
 """)
 
 

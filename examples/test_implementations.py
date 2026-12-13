@@ -196,7 +196,7 @@ def test_preparation_code_integration():
 
         if torch_available:
             # Check gradient monitor has export_for_webui
-            from apt.apt_model.training.gradient_monitor import GradientMonitor
+            from apt.trainops.eval.gradient_monitor import GradientMonitor
 
             # Check method exists
             assert hasattr(GradientMonitor, 'export_for_webui')
@@ -255,8 +255,8 @@ def main():
         print("🎉 All tests passed! Implementations are ready to use.")
         print()
         print("Next steps:")
-        print("  1. Launch WebUI:  python -m apt_model.webui.app --checkpoint-dir ./checkpoints")
-        print("  2. Launch API:    python -m apt_model.api.server --checkpoint-dir ./checkpoints")
+        print("  1. Launch WebUI:  python -m apt.apps.webui.app --checkpoint-dir ./checkpoints")
+        print("  2. Launch API:    python -m apt.apps.api.server --checkpoint-dir ./checkpoints")
         print("  3. Train (DDP):   ./scripts/launch_distributed.sh --gpus 2")
         print()
         print("See examples/USAGE_GUIDE.md for detailed usage instructions.")

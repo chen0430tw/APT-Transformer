@@ -70,7 +70,7 @@ class SettingsManager:
             'logging': {
                 'colored_output': True,
                 'log_to_file': True,
-                'log_directory': 'apt_model/log',
+                'log_directory': 'logs',
             },
             'hardware': {
                 'auto_gpu': True,

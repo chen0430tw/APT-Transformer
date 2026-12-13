@@ -51,13 +51,13 @@ pip install transformers datasets huggingface_hub --break-system-packages
 **命令行使用**:
 ```bash
 # 导出到HuggingFace
-python -m apt_model export-hf --model-path ./checkpoint --repo-name username/my-model
+python -m apt export-hf --model-path ./checkpoint --repo-name username/my-model
 
 # 从HuggingFace导入
-python -m apt_model import-hf --repo-name gpt2 --output-dir ./imported_model
+python -m apt import-hf --repo-name gpt2 --output-dir ./imported_model
 
 # 使用HF数据集训练
-python -m apt_model train --data-source hf --dataset-name wikitext
+python -m apt train --data-source hf --dataset-name wikitext
 ```
 
 **价值评估**:
@@ -106,13 +106,13 @@ pip install boto3 oss2 modelscope --break-system-packages
 **命令行使用**:
 ```bash
 # 备份到S3
-python -m apt_model backup --destination s3 --model-path ./checkpoint
+python -m apt backup --destination s3 --model-path ./checkpoint
 
 # 多云备份
-python -m apt_model backup --destination hf,s3,oss --model-path ./checkpoint
+python -m apt backup --destination hf,s3,oss --model-path ./checkpoint
 
 # 从S3恢复
-python -m apt_model restore --source s3 --backup-name apt_model_20250101
+python -m apt restore --source s3 --backup-name apt_model_20250101
 ```
 
 **价值评估**:
@@ -139,7 +139,7 @@ python -m apt_model restore --source s3 --backup-name apt_model_20250101
 
 **使用方式**:
 ```bash
-python -m apt_model export-ollama --model-path ./checkpoint
+python -m apt export-ollama --model-path ./checkpoint
 ```
 
 **优化建议**:
@@ -187,14 +187,14 @@ plugin.distill_model(
 **命令行使用**:
 ```bash
 # 蒸馏训练
-python -m apt_model train-distill \
+python -m apt train-distill \
     --teacher-model ./large_model \
     --student-config ./configs/small_config.json \
     --distill-type response \
     --temperature 4.0
 
 # 自动压缩
-python -m apt_model compress-model \
+python -m apt compress-model \
     --model-path ./large_model \
     --compression-ratio 0.5 \
     --output-dir ./small_model
@@ -256,21 +256,21 @@ pip install torch-pruning --break-system-packages  # 可选,用于高级剪枝
 **命令行使用**:
 ```bash
 # 剪枝模型
-python -m apt_model prune \
+python -m apt prune \
     --model-path ./checkpoint \
     --prune-ratio 0.3 \
     --prune-type magnitude \
     --output-dir ./pruned_model
 
 # 剪枝+微调
-python -m apt_model prune-finetune \
+python -m apt prune-finetune \
     --model-path ./checkpoint \
     --prune-ratio 0.5 \
     --finetune-epochs 3 \
     --data-path ./data
 
 # 彩票假说剪枝
-python -m apt_model lottery-ticket \
+python -m apt lottery-ticket \
     --model-path ./checkpoint \
     --iterations 5 \
     --prune-ratio-per-iter 0.2

@@ -25,10 +25,10 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[3]  # 仓库根目录
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from apt_model.modeling.apt_model import APTModel, APTModelConfiguration
-from apt_model.rl.grpo_trainer import GRPOTrainer, GRPOConfig
-from apt_model.rl.dpo_trainer import DPOTrainer, DPOConfig
-from apt_model.rl.reward_model import RewardModel
+from apt.model.architectures.apt_model import APTModel, APTModelConfiguration
+from apt.apps.rl.grpo_trainer import GRPOTrainer, GRPOConfig
+from apt.apps.rl.dpo_trainer import DPOTrainer, DPOConfig
+from apt.apps.rl.reward_model import RewardModel
 
 
 class APTAlignmentPipeline:

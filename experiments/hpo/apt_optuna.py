@@ -199,7 +199,7 @@ class OptunaTrainer:
         # 注意将参数名称转换为命令行格式（例如，base_lr -> --learning-rate）
         train_cmd = [
             f"cd {parent_dir}",  # 返回上一级目录
-            f"python -m apt_model.main train",
+            f"python -m apt train",
             f"  --epochs 3",
             f"  --batch-size 4",
             f"  --learning-rate {base_lr}",
@@ -459,7 +459,7 @@ class OptunaTrainer:
                 'echo 优化分数: {:.2f}/100'.format(self.study.best_value),
                 'echo.',
                 'cd {}'.format(parent_dir),
-                'python -m apt_model.main train ^',
+                'python -m apt train ^',
                 '  --epochs 20 ^',
                 '  --batch-size 8 ^',
                 '  --learning-rate {} ^'.format(base_lr),
@@ -489,7 +489,7 @@ class OptunaTrainer:
                 f.write('echo "优化分数: {:.2f}/100"\n'.format(self.study.best_value))
                 f.write('echo\n')
                 f.write('cd {}\n'.format(parent_dir))
-                f.write('python -m apt_model.main train \\\n')
+                f.write('python -m apt train \\\n')
                 f.write('  --epochs 20 \\\n')
                 f.write('  --batch-size 8 \\\n')
                 f.write('  --learning-rate {} \\\n'.format(base_lr))
@@ -541,7 +541,7 @@ def main():
     if trainer.study.trials:
         print("\n以下是使用最佳参数的APT训练命令:")
         print(f"cd {parent_dir}")
-        print(f"python -m apt_model.main train \\")
+        print(f"python -m apt train \\")
         print(f"  --epochs 20 \\")
         print(f"  --batch-size 8 \\")
         print(f"  --learning-rate {best_params.get('base_lr', 4e-5)} \\")

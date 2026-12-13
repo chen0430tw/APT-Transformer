@@ -93,22 +93,22 @@ vft_module = console.get_module("vft_tva")
 
 ```bash
 # 显示控制台状态
-python -m apt_model console-status
+python -m apt console-status
 
 # 列出所有模块
-python -m apt_model modules-list
+python -m apt modules-list
 
 # 加载模块
-python -m apt_model modules-load vft_tva
+python -m apt modules-load vft_tva
 
 # 显示模块信息
-python -m apt_model modules-info eqi
+python -m apt modules-info eqi
 
 # 列出所有命令
-python -m apt_model console-commands
+python -m apt console-commands
 
 # 显示帮助
-python -m apt_model console-help
+python -m apt console-help
 ```
 
 ## 可用命令
@@ -249,15 +249,15 @@ Console Core 已集成到 APT Launcher 中，作为统一的启动入口：
 
 ```bash
 # 启动器会自动初始化控制台
-python -m apt_model
+python -m apt
 
 # 显示默认帮助
-python -m apt_model
+python -m apt
 
 # 执行命令
-python -m apt_model console-status
-python -m apt_model train
-python -m apt_model chat
+python -m apt console-status
+python -m apt train
+python -m apt chat
 ```
 
 ## 日志

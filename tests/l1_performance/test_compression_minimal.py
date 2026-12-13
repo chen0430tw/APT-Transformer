@@ -218,9 +218,9 @@ def count_lines_of_code():
     print("=" * 70)
 
     files = {
-        'compression_plugin.py': Path('apt_model/plugins/compression_plugin.py'),
+        'compression_plugin.py': Path('apt/apps/plugins/core/compression_plugin.py'),
         'test_compression_plugin.py': Path('test_compression_plugin.py'),
-        'apt_model.py (DBC源码)': Path('apt_model/modeling/apt_model.py')
+        'apt_model.py (DBC源码)': Path('apt/model/architectures/apt_model.py')
     }
 
     print("\n📊 代码统计:")

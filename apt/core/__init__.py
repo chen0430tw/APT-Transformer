@@ -85,7 +85,7 @@ except ImportError:
 
 try:
     try:
-        from apt.apt_model.modeling.multimodal_model import MultimodalAPTModel
+        from apt.model.architectures.multimodal_model import MultimodalAPTModel
     except ImportError:
         MultimodalAPTModel = None
 except ImportError:

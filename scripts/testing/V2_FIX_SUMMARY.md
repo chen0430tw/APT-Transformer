@@ -251,7 +251,7 @@ else:
 
 2. **测试chat功能**
    ```bash
-   python -m apt_model chat
+   python -m apt chat
    ```
 
 3. **报告任何剩余问题**

@@ -237,7 +237,7 @@ class ModelTester:
 
 def test_apt_model(tester):
     """测试APT模型"""
-    from apt.apt_model.modeling.apt_model import APTLargeModel
+    from apt.model.architectures.apt_model import APTLargeModel
     from apt.core.config.apt_config import APTConfig
 
     def create_model():
@@ -301,7 +301,7 @@ def test_claude4_model(tester):
 def test_multimodal_model(tester):
     """测试多模态模型"""
     try:
-        from apt.apt_model.modeling.multimodal_model import MultimodalAPTModel
+        from apt.model.architectures.multimodal_model import MultimodalAPTModel
         from apt.core.config.multimodal_config import MultimodalConfig
 
         def create_model():

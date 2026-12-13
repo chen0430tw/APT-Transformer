@@ -461,3 +461,13 @@ if __name__ == "__main__":
 
 # APTIntegration: 使用 SOSATrainingWrapper 作为 APT 集成
 APTIntegration = SOSATrainingWrapper
+
+
+def create_training_monitor(window_seconds: float = 10.0) -> TrainingMonitor:
+    """创建训练监控器 (自旧 apt_model.core.training 迁入)"""
+    return TrainingMonitor(sosa_window=window_seconds)
+
+
+def wrap_training(model, optimizer, **kwargs) -> SOSATrainingWrapper:
+    """用 SOSATrainingWrapper 包装训练过程 (自旧 apt_model.core.training 迁入), kwargs 原样传给它"""
+    return SOSATrainingWrapper(model, optimizer, **kwargs)

@@ -140,7 +140,7 @@ bash best_train_cmd_TIMESTAMP.sh
 cp experiments/hpo/best_apt_config_TIMESTAMP.py apt_model/config/apt_config.py
 
 # 2. 运行训练
-python -m apt_model train \
+python -m apt train \
   --epochs 20 \
   --batch-size 8 \
   --learning-rate 2.418e-05 \

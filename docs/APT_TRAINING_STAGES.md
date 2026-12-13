@@ -151,7 +151,7 @@ stage3 的频移 / 联想评估用的是修亲属问句之前的题目 (同一�
 从零重跑 stage1 → stage2 → stage3 → extra → extra_zh → think → sft → 微调 (430 + 自我认知)，**每个阶段都加 `--covariance`**
 (默认每 1000 步反思一次、复评 1000 步，复评预期按累计学习率外推，见 `APT_COVARIANCE.md` §3)。
 各阶段的步数、数据和学习率与上面的主线相同 (quickcook `--stage` 预设，batch 32，梯度累积 1)。
-sft 用回放 ×4、lr 5e-5 (= sft_rp5e5)。最后一步不再用 `--stage sft`，改走 `python -m apt_model fine-tune ... --covariance`
+sft 用回放 ×4、lr 5e-5 (= sft_rp5e5)。最后一步不再用 `--stage sft`，改走 `python -m apt fine-tune ... --covariance`
 (数据与 b430 lr 1e-4 相同，6000 步，lr 1e-4)。脚本：`.temp/covtest/run_cov.sh`。
 
 | 阶段 | 步数 | 用时 | 协变改动 / 接受 |
@@ -378,7 +378,7 @@ python -m apt.trainops.scripts.pretrain_quickcook $COMMON --stage sft --resume a
 这次实验想看：不把文档转成对话，直接拿原文训练，模型能不能学会自我认知和《430理论》。
 
 ```bash
-python -m apt_model fine-tune --model-path apt_sft_rp5e5_step6000.pt \
+python -m apt fine-tune --model-path apt_sft_rp5e5_step6000.pt \
   --data-path "430理论.md,data/APT_SelfCognition.md*40" --epochs 5 --batch-size 4 --learning-rate 1e-4
 ```
 

@@ -39,13 +39,13 @@ pytest tests/l0_kernel/test_smoke.py
 
 ```bash
 # 1. 启动WebUI（推荐新手）
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
 
 # 2. 打开浏览器访问
 # http://localhost:7860
 
 # 3. 或者使用API
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 # 访问API文档: http://localhost:8000/docs
 ```
 
@@ -145,10 +145,10 @@ print(f"质量评分: {score}/100 - {feedback}")
 **启动命令**:
 ```bash
 # 基础启动
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
 
 # 带认证
-python -m apt_model.webui.app \
+python -m apt.apps.webui.app \
   --checkpoint-dir ./checkpoints \
   --username admin \
   --password your_password
@@ -171,7 +171,7 @@ python -m apt_model.webui.app \
 
 **启动命令**:
 ```bash
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 ```
 
 **使用示例**:
@@ -452,14 +452,14 @@ pip install torch torchvision torchaudio
 pip install gradio
 
 # 或使用API代替
-python -m apt_model.api.server
+python -m apt.apps.api.server
 ```
 
 **3. API密钥丢失**
 
 重启API服务器会重新生成密钥，或者使用自定义密钥：
 ```bash
-python -m apt_model.api.server --api-key "your-secret-key"
+python -m apt.apps.api.server --api-key "your-secret-key"
 ```
 
 **4. Checkpoint加载失败**
@@ -553,10 +553,10 @@ apt_model/
 python -m apt_model.training.trainer
 
 # WebUI
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
 
 # API
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 
 # 分布式
 bash scripts/launch_distributed.sh --num-gpus 4

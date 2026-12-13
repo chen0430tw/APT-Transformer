@@ -25,16 +25,16 @@ python3 scripts/testing/test_cli_commands_direct.py
 
 ```bash
 # 1. 数据处理
-python -m apt_model process-data data.txt
+python -m apt process-data data.txt
 
 # 2. 训练模型
-python -m apt_model train --profile lite
+python -m apt train --profile lite
 
 # 3. 聊天交互
-python -m apt_model chat
+python -m apt chat
 
 # 4. 评估模型
-python -m apt_model evaluate model.pt
+python -m apt evaluate model.pt
 ```
 
 ## 系统检查测试
@@ -70,7 +70,7 @@ python3 scripts/testing/test_four_core_functions.py
 
 - **快速测试**：使用`test_cli_commands_direct.py`（30秒内完成）
 - **详细测试**：使用`test_four_core_functions.py`（可能需要20-30秒）
-- **生产环境**：直接使用`python -m apt_model <command>`
+- **生产环境**：直接使用`python -m apt <command>`
 
 ## 测试结果
 

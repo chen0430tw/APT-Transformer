@@ -6,7 +6,7 @@
 
 ## 问题根源
 
-用户报告 `python -m apt_model chat` 失败，错误信息：
+用户报告 `python -m apt chat` 失败，错误信息：
 ```
 ImportError: cannot import name 'CheckpointManager' from 'apt.trainops.checkpoints' (unknown location)
 ```
@@ -220,10 +220,10 @@ python3 scripts/testing/detect_circular_imports.py
 ### 方式2: 测试chat命令
 ```bash
 # Windows
-python -m apt_model chat
+python -m apt chat
 
 # Linux/Mac
-python3 -m apt_model chat
+python3 -m apt chat
 ```
 
 **预期结果**:
@@ -329,7 +329,7 @@ class ImportAnalyzer(ast.NodeVisitor):
 3. **定期运行检测**: 使用 `detect_circular_imports.py` 检查
 
 ### 对用户
-1. **测试chat功能**: 尝试运行 `python -m apt_model chat`
+1. **测试chat功能**: 尝试运行 `python -m apt chat`
 2. **报告问题**: 如果仍有导入错误，请提供完整的错误堆栈
 3. **更新代码**: 使用 `git pull` 获取最新修复
 

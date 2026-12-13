@@ -23,14 +23,8 @@ import torch
 import torch.nn as nn
 
 # 导入SOSA核心
-from apt.apt_model.training import (
-    SOSATrainingWrapper,
-    TrainingMonitor,
-    ErrorType,
-    FixAction,
-    create_training_monitor,
-    wrap_training
-)
+from apt.trainops.engine.apt_integration import SOSATrainingWrapper, create_training_monitor, wrap_training
+from apt.trainops.eval.training_monitor import TrainingMonitor, ErrorType, FixAction
 
 logger = logging.getLogger(__name__)
 

@@ -32,7 +32,7 @@ APT Model现在支持**持久化的Debug模式**，无需每次训练都手动�
 
 ```bash
 # 方式1：使用config命令（推荐）
-python -m apt_model config --set-debug on
+python -m apt config --set-debug on
 
 # 方式2：使用环境变量
 export APT_DEBUG_ENABLED=1
@@ -47,19 +47,19 @@ export APT_DEBUG_ENABLED=1
 
 ```bash
 # 禁用Debug模式
-python -m apt_model config --set-debug off
+python -m apt config --set-debug off
 ```
 
 ### 训练时自动使用Debug模式
 
 ```bash
 # 一旦启用Debug模式，所有训练命令都会自动使用DEBUG日志级别
-python -m apt_model train --epochs 10
+python -m apt train --epochs 10
 
 # 输出示例:
 # 🐛 Debug模式已启用 (配置文件: apt_model/config/settings.yaml)
 #    日志级别: DEBUG
-#    使用 'python -m apt_model config --set-debug off' 可以关闭
+#    使用 'python -m apt config --set-debug off' 可以关闭
 ```
 
 ---
@@ -69,7 +69,7 @@ python -m apt_model train --epochs 10
 ### 查看当前配置
 
 ```bash
-python -m apt_model config --show
+python -m apt config --show
 ```
 
 输出示例：
@@ -85,7 +85,7 @@ hardware:
   mixed_precision: false
 logging:
   colored_output: true
-  log_directory: apt_model/log
+  log_directory: logs
   log_to_file: true
 # ... 更多配置
 ```
@@ -94,42 +94,42 @@ logging:
 
 ```bash
 # 启用
-python -m apt_model config --set-debug on
+python -m apt config --set-debug on
 
 # 禁用
-python -m apt_model config --set-debug off
+python -m apt config --set-debug off
 ```
 
 ### 获取特定配置
 
 ```bash
 # 查看debug是否启用
-python -m apt_model config --get debug.enabled
+python -m apt config --get debug.enabled
 
 # 查看日志级别
-python -m apt_model config --get debug.log_level
+python -m apt config --get debug.log_level
 
 # 查看默认batch size
-python -m apt_model config --get training.default_batch_size
+python -m apt config --get training.default_batch_size
 ```
 
 ### 设置任意配置
 
 ```bash
 # 设置默认训练epochs
-python -m apt_model config --set-key training.default_epochs --set-value 30
+python -m apt config --set-key training.default_epochs --set-value 30
 
 # 设置日志级别
-python -m apt_model config --set-key debug.log_level --set-value DEBUG
+python -m apt config --set-key debug.log_level --set-value DEBUG
 
 # 启用梯度检查
-python -m apt_model config --set-key debug.check_gradients --set-value true
+python -m apt config --set-key debug.check_gradients --set-value true
 ```
 
 ### 重置所有配置
 
 ```bash
-python -m apt_model config --reset
+python -m apt config --reset
 ```
 
 ---
@@ -139,7 +139,7 @@ python -m apt_model config --reset
 ### 运行全部检查
 
 ```bash
-python -m apt_model debug
+python -m apt debug
 ```
 
 输出示例：
@@ -210,23 +210,23 @@ APT Debug Mode - 系统诊断工具
 
 ```bash
 # 仅检查IO环境
-python -m apt_model debug --type io
+python -m apt debug --type io
 
 # 仅检查模型架构
-python -m apt_model debug --type model
+python -m apt debug --type model
 
 # 仅检查数据加载
-python -m apt_model debug --type data
+python -m apt debug --type data
 
 # 仅检查分词器
-python -m apt_model debug --type tokenizer
+python -m apt debug --type tokenizer
 ```
 
 ### 检查自定义数据
 
 ```bash
 # 检查特定数据文件的加载
-python -m apt_model debug --type data --data-path ./my_data.txt
+python -m apt debug --type data --data-path ./my_data.txt
 ```
 
 ---
@@ -262,7 +262,7 @@ training:
 logging:
   colored_output: true       # 是否使用彩色日志输出
   log_to_file: true         # 是否同时输出到文件
-  log_directory: "apt_model/log"
+  log_directory: "logs"
 ```
 
 ---
@@ -273,23 +273,23 @@ logging:
 
 ```bash
 # 1. 启用Debug模式
-python -m apt_model config --set-debug on
+python -m apt config --set-debug on
 
 # 2. 运行诊断检查系统状态
-python -m apt_model debug
+python -m apt debug
 
 # 3. 开始训练（自动使用DEBUG日志）
-python -m apt_model train --epochs 5
+python -m apt train --epochs 5
 
 # 4. 完成开发后禁用Debug模式
-python -m apt_model config --set-debug off
+python -m apt config --set-debug off
 ```
 
 ### 场景2：问题诊断
 
 ```bash
 # 当训练出现问题时，运行诊断命令
-python -m apt_model debug
+python -m apt debug
 
 # 查看详细的诊断报告，定位问题
 # 如果某个检查失败，会显示详细错误信息
@@ -302,8 +302,8 @@ python -m apt_model debug
 export APT_DEBUG_ENABLED=1
 
 # 运行测试
-python -m apt_model debug
-python -m apt_model train --epochs 1 --batch-size 2
+python -m apt debug
+python -m apt train --epochs 1 --batch-size 2
 
 # Debug模式会输出详细日志，便于CI调试
 ```
@@ -312,13 +312,13 @@ python -m apt_model train --epochs 1 --batch-size 2
 
 ```bash
 # 确保Debug模式已禁用
-python -m apt_model config --set-debug off
+python -m apt config --set-debug off
 
 # 查看配置
-python -m apt_model config --show | grep debug
+python -m apt config --show | grep debug
 
 # 运行生产训练（使用INFO日志级别）
-python -m apt_model train --epochs 100
+python -m apt train --epochs 100
 ```
 
 ---
@@ -329,13 +329,13 @@ Debug模式的优先级从高到低：
 
 1. **命令行参数** `--verbose`
    ```bash
-   python -m apt_model train --verbose  # 最高优先级，临时启用
+   python -m apt train --verbose  # 最高优先级，临时启用
    ```
 
 2. **环境变量** `APT_DEBUG_ENABLED`
    ```bash
    export APT_DEBUG_ENABLED=1
-   python -m apt_model train
+   python -m apt train
    ```
 
 3. **全局配置文件** `settings.yaml`
@@ -353,14 +353,14 @@ Debug模式的优先级从高到低：
 ### 1. 快速查看Debug状态
 
 ```bash
-python -m apt_model config --get debug.enabled
+python -m apt config --get debug.enabled
 ```
 
 ### 2. 临时启用Debug（不修改配置）
 
 ```bash
 # 使用命令行参数，仅本次生效
-python -m apt_model train --verbose
+python -m apt train --verbose
 ```
 
 ### 3. 使用环境变量（适合CI/CD）
@@ -375,13 +375,13 @@ export APT_DEBUG_LOG_LEVEL=DEBUG
 
 ```bash
 # 指定模型路径进行调试
-python -m apt_model debug --type model --model-path ./my_checkpoint
+python -m apt debug --type model --model-path ./my_checkpoint
 ```
 
 ### 5. 查看所有可用配置
 
 ```bash
-python -m apt_model config --show
+python -m apt config --show
 ```
 
 ---
@@ -391,9 +391,9 @@ python -m apt_model config --show
 ### 旧版本（每次都要加参数）
 
 ```bash
-python -m apt_model train --verbose
-python -m apt_model chat --verbose
-python -m apt_model evaluate --verbose
+python -m apt train --verbose
+python -m apt chat --verbose
+python -m apt evaluate --verbose
 # 每次都要记得加 --verbose，很麻烦
 ```
 
@@ -401,15 +401,15 @@ python -m apt_model evaluate --verbose
 
 ```bash
 # 一次设置
-python -m apt_model config --set-debug on
+python -m apt config --set-debug on
 
 # 之后所有命令自动启用debug
-python -m apt_model train
-python -m apt_model chat
-python -m apt_model evaluate
+python -m apt train
+python -m apt chat
+python -m apt evaluate
 
 # 不需要debug时关闭
-python -m apt_model config --set-debug off
+python -m apt config --set-debug off
 ```
 
 ---
@@ -419,7 +419,7 @@ python -m apt_model config --set-debug off
 ### Q1: 如何确认Debug模式已启用？
 
 ```bash
-python -m apt_model config --get debug.enabled
+python -m apt config --get debug.enabled
 # 输出: True 表示已启用
 ```
 
@@ -427,7 +427,7 @@ python -m apt_model config --get debug.enabled
 ```
 🐛 Debug模式已启用 (配置文件: apt_model/config/settings.yaml)
    日志级别: DEBUG
-   使用 'python -m apt_model config --set-debug off' 可以关闭
+   使用 'python -m apt config --set-debug off' 可以关闭
 ```
 
 ### Q2: Debug模式会影响训练速度吗？
@@ -441,7 +441,7 @@ Debug模式仅影响日志输出量，不会显著影响训练速度。如果担
 ### Q4: 如何重置所有配置？
 
 ```bash
-python -m apt_model config --reset
+python -m apt config --reset
 ```
 
 ### Q5: 可以为不同项目设置不同的配置吗？

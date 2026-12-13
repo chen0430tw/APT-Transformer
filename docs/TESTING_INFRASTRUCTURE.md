@@ -334,7 +334,7 @@ pip install -r requirements.txt
 **方法2: 直接运行单个命令**
 
 ```bash
-python -m apt_model <command> --help
+python -m apt <command> --help
 ```
 
 ### Q5: 测试超时怎么办？

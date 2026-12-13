@@ -6,7 +6,7 @@
 
 ## 问题概述
 
-用户报告 `python -m apt_model chat` 命令失败，经过调查发现三个主要问题：
+用户报告 `python -m apt chat` 命令失败，经过调查发现三个主要问题：
 
 1. **循环导入问题** - CheckpointManager 无法导入
 2. **模型加载兼容性问题** - Left Spin 参数形状不匹配
@@ -154,7 +154,7 @@ except (TypeError, FileNotFoundError, OSError) as e:
 ## 最终测试结果
 
 ```bash
-$ python3 -m apt_model chat
+$ python3 -m apt chat
 ```
 
 **输出**:
@@ -220,14 +220,14 @@ logger.info(f"✓ 兼容模式加载完成，成功加载 {len(filtered)} 个参
 
 ### 修复前
 ```bash
-$ python -m apt_model chat
+$ python -m apt chat
 ImportError: cannot import name 'CheckpointManager' from 'apt.trainops.checkpoints'
 ❌ 完全无法运行
 ```
 
 ### 修复后
 ```bash
-$ python -m apt_model chat
+$ python -m apt chat
 检测到 checkpoint 兼容性问题，使用兼容模式加载...
 跳过 20 个形状不匹配的参数（将使用模型默认初始化）
 无法加载 GPT2Tokenizer: expected str, bytes or os.PathLike object, not NoneType
@@ -290,22 +290,22 @@ checkpoint_meta = {
 ### 基本使用
 ```bash
 # 启动 chat 命令
-python3 -m apt_model chat
+python3 -m apt chat
 
 # 指定模型路径
-python3 -m apt_model chat --model-path /path/to/model
+python3 -m apt chat --model-path /path/to/model
 
 # 调整参数
-python3 -m apt_model chat --temperature 0.8 --max-length 100
+python3 -m apt chat --temperature 0.8 --max-length 100
 ```
 
 ### 检查兼容性
 ```bash
 # 查看模型加载日志
-python3 -m apt_model chat 2>&1 | grep "兼容模式"
+python3 -m apt chat 2>&1 | grep "兼容模式"
 
 # 查看跳过的参数
-python3 -m apt_model chat 2>&1 | grep "形状不匹配"
+python3 -m apt chat 2>&1 | grep "形状不匹配"
 ```
 
 ### 升级 Tokenizer
@@ -314,7 +314,7 @@ python3 -m apt_model chat 2>&1 | grep "形状不匹配"
 cp /path/to/merges.txt apt_model/tokenizer/
 
 # 重新测试
-python3 -m apt_model chat
+python3 -m apt chat
 ```
 
 ## 总结

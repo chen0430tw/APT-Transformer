@@ -287,10 +287,10 @@ brew install python-tk
 
 ```bash
 # 训练
-python -m apt_model train --epochs 20 --batch-size 8 --learning-rate 1e-4
+python -m apt train --epochs 20 --batch-size 8 --learning-rate 1e-4
 
 # 微调
-python -m apt_model fine-tune \
+python -m apt fine-tune \
   --model-path apt_model \
   --data-path finetune_data.txt \
   --epochs 5 \
@@ -298,10 +298,10 @@ python -m apt_model fine-tune \
   --freeze-embeddings
 
 # 聊天
-python -m apt_model chat --model-path apt_model
+python -m apt chat --model-path apt_model
 
 # 评估
-python -m apt_model evaluate --model-path apt_model
+python -m apt evaluate --model-path apt_model
 ```
 
 完整CLI文档请参考: [README.md](../../README.md)

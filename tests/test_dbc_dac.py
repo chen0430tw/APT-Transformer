@@ -9,7 +9,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-MODULES = ["apt.model.architectures.apt_model", "apt.model.architectures.apt_model_lite", "apt_model.modeling.apt_model"]
+MODULES = ["apt.model.architectures.apt_model", "apt.model.architectures.apt_model_lite"]
 
 
 @pytest.fixture(params=MODULES)

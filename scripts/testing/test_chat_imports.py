@@ -83,7 +83,7 @@ def main():
     if success:
         safe_print("✅ Chat命令导入测试通过！")
         safe_print("\n可以尝试运行:")
-        safe_print("  python -m apt_model chat")
+        safe_print("  python -m apt chat")
         return 0
     else:
         safe_print("❌ Chat命令导入测试失败")

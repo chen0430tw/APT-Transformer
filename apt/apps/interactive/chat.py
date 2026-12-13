@@ -90,7 +90,7 @@ def chat_with_model(
 
         print("\n请尝试以下解决方案:")
         print("1. 使用 --model-path 参数指定确切的模型文件路径")
-        print("2. 重新训练模型: python -m apt_model train-custom --save-path apt_model_new")
+        print("2. 重新训练模型: python -m apt train-custom --save-path apt_model_new")
         return
 
     try:
@@ -190,11 +190,11 @@ def chat_with_model(
         if "CUDA" in str(e) or "cuda" in str(e):
             print("\n检测到CUDA错误! 建议尝试:")
             print("- 使用 --force-cpu 参数强制使用CPU模式")
-            print("  python -m apt_model chat --model-path apt_model --force-cpu")
+            print("  python -m apt chat --model-path apt_model --force-cpu")
 
         print("\n其他解决方案:")
         print("1. 确认模型路径是否正确")
-        print("2. 重新训练模型: python -m apt_model train-custom --save-path apt_model_new")
+        print("2. 重新训练模型: python -m apt train-custom --save-path apt_model_new")
         return
 
     # System prompts configuration
@@ -301,7 +301,7 @@ def chat_with_model(
             # 简化错误信息并提供解决建议
             if "CUDA" in str(e) or "cuda" in str(e):
                 print("生成过程中遇到CUDA错误，建议尝试使用CPU模式:")
-                print("python -m apt_model chat --force-cpu")
+                print("python -m apt chat --force-cpu")
             else:
                 newline = '\n'
                 error_msg = f"{system_prompts['error']}: {str(e).split(newline)[0]}"

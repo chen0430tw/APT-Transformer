@@ -6,7 +6,7 @@ try:
     import torch
 except ImportError:
     try:
-        from apt_model.utils.fake_torch import get_torch
+        from apt.core.fake_torch import get_torch
         torch = get_torch()
     except ImportError:
         # 如果都失败，创建一个简单的mock

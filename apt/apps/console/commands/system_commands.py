@@ -55,14 +55,14 @@ def register_system_commands(console_core: 'ConsoleCore'):
     )
     def cmd_console_version(args) -> int:
         """显示版本信息"""
-        import apt.apt_model
+        import apt
         import apt.apps.console
 
         print("\n" + "="*70)
         print(" APT Console Version Information")
         print("="*70)
-        print(f"APT Model:          {apt_model.__version__}")
-        print(f"Console Core:       {apt_model.console.__version__}")
+        print(f"APT Model:          {apt.__version__}")
+        print(f"Console Core:       {apt.apps.console.__version__}")
         print(f"Python:             {sys.version.split()[0]}")
         print(f"Platform:           {sys.platform}")
         print("="*70 + "\n")

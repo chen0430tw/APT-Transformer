@@ -260,10 +260,10 @@ def main():
     if failed == 0:
         safe_print("\n🎉 所有核心功能测试通过！")
         safe_print("\n可用命令:")
-        safe_print("  python -m apt_model process-data <data_file>  # 数据处理")
-        safe_print("  python -m apt_model train --profile lite      # 训练模型")
-        safe_print("  python -m apt_model chat                      # 聊天交互")
-        safe_print("  python -m apt_model evaluate <model_path>     # 评估模型")
+        safe_print("  python -m apt process-data <data_file>  # 数据处理")
+        safe_print("  python -m apt train --profile lite      # 训练模型")
+        safe_print("  python -m apt chat                      # 聊天交互")
+        safe_print("  python -m apt evaluate <model_path>     # 评估模型")
         return 0
     else:
         safe_print("\n⚠️  部分功能需要修复")

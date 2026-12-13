@@ -34,19 +34,19 @@
 **使用示例**:
 ```bash
 # 数据处理
-python -m apt_model process-data data.txt
+python -m apt process-data data.txt
 
 # 训练（12个变体）
-python -m apt_model train --profile lite
-python -m apt_model train-rlhf
-python -m apt_model train-dpo
-python -m apt_model train-deepspeed
+python -m apt train --profile lite
+python -m apt train-rlhf
+python -m apt train-dpo
+python -m apt train-deepspeed
 
 # 聊天
-python -m apt_model chat
+python -m apt chat
 
 # 评估
-python -m apt_model evaluate model.pt
+python -m apt evaluate model.pt
 ```
 
 ### 2. PyTorch 训练系统测试 ✅
@@ -292,9 +292,9 @@ python3 scripts/testing/test_four_core_functions.py
 ### 生产使用
 ```bash
 # 直接使用CLI命令
-python -m apt_model train --profile lite
-python -m apt_model chat
-python -m apt_model evaluate model.pt
+python -m apt train --profile lite
+python -m apt chat
+python -m apt evaluate model.pt
 ```
 
 ## 训练准备清单
@@ -318,13 +318,13 @@ python -m apt_model evaluate model.pt
 ### 方式1: 使用CLI命令（推荐）
 ```bash
 # 使用lite profile快速开始
-python -m apt_model train --profile lite
+python -m apt train --profile lite
 
 # 使用标准profile
-python -m apt_model train --profile standard
+python -m apt train --profile standard
 
 # RLHF训练
-python -m apt_model train-rlhf --profile pro
+python -m apt train-rlhf --profile pro
 ```
 
 ### 方式2: 使用HLBD Playground
@@ -397,7 +397,7 @@ vb_adapter = VirtualBlackwellAdapter(
 **下一步**:
 1. 准备训练数据集
 2. 选择合适的profile配置
-3. 运行 `python -m apt_model train --profile lite`
+3. 运行 `python -m apt train --profile lite`
 4. 监控训练进度
 
 **测试工具位置**: `/home/user/APT-Transformer/scripts/testing/`

@@ -18,7 +18,7 @@ import time
 from typing import Dict
 
 # APT模型
-from apt.apt_model.modeling.apt_model import (
+from apt.model.architectures.apt_model import (
     APTModel,
     APTLargeModel,
     APTModelConfiguration

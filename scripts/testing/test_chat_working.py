@@ -78,7 +78,7 @@ def test_chat_loading():
             print("  - Tokenizer: ✅ 支持 vocab.json fallback")
             print("  - Chat 功能: ✅ 可以正常使用")
             print("\n在交互式终端中运行:")
-            print("  python3 -m apt_model chat")
+            print("  python3 -m apt chat")
 
             return True
 

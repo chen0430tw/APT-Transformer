@@ -1,18 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-APT Core Modeling Module
-
-此模块从 apt_model.modeling 导入所有模型。
-apt_model/ 包含APT的模型实现，apt/ 是框架层。
+旧路径兼容: 重导出 apt.model.architectures 的全部模型。
+(原先指向不存在的 apt.apt_model, 并且有语法错误)
 """
 
-# 重导出apt_model的所有模型
-try:
-    from apt.apt_model.modeling import *  # noqa: F401, F403
-except ImportError:
-
-try:
-    from apt.apt_model.modeling import __all__
-except ImportError:
-    __all__ = None
+from apt.model.architectures import *  # noqa: F401, F403
+from apt.model.architectures import __all__  # noqa: F401

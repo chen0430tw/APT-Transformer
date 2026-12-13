@@ -4,7 +4,7 @@
 
 如果你遇到 `No module named apt_model` 错误，这是因为 Python 无法找到 `apt_model` 模块。这通常发生在：
 
-1. 直接运行 `python -m apt_model` 而没有安装包
+1. 直接运行 `python -m apt` 而没有安装包
 2. 在错误的目录下运行命令
 3. PYTHONPATH 没有正确设置
 
@@ -22,13 +22,13 @@ cd APT-Transformer
 pip install -e .
 
 # 验证安装
-python -m apt_model --help
+python -m apt --help
 # 或者
 apt-model --help
 ```
 
 **优点：**
-- 可以在任何目录下运行 `python -m apt_model`
+- 可以在任何目录下运行 `python -m apt`
 - 可以使用 `apt-model` 命令直接运行
 - 代码修改会立即生效，无需重新安装
 - 符合 Python 包管理的最佳实践
@@ -42,7 +42,7 @@ apt-model --help
 cd /path/to/APT-Transformer
 
 # 运行命令
-python -m apt_model train --epochs 10 --batch-size 8
+python -m apt train --epochs 10 --batch-size 8
 ```
 
 ### 方法 3：设置 PYTHONPATH（不推荐）
@@ -55,7 +55,7 @@ set PYTHONPATH=C:\path\to\APT-Transformer;%PYTHONPATH%
 export PYTHONPATH=/path/to/APT-Transformer:$PYTHONPATH
 
 # 运行命令
-python -m apt_model train
+python -m apt train
 ```
 
 ## 完整安装步骤
@@ -93,7 +93,7 @@ pip install -e .
 
 ```bash
 # 方法 1：使用 python -m
-python -m apt_model --help
+python -m apt --help
 
 # 方法 2：使用命令行工具
 apt-model --help
@@ -136,13 +136,13 @@ pip install -e .
 
 ```bash
 # 使用正确的 Python 可执行文件
-python -m apt_model train
+python -m apt train
 
 # 如果有多个 Python 版本，指定完整路径
-C:\Python312\python.exe -m apt_model train
+C:\Python312\python.exe -m apt train
 
 # 或者使用 py 启动器
-py -3.12 -m apt_model train
+py -3.12 -m apt train
 ```
 
 ### Q4: 模块导入错误
@@ -166,35 +166,35 @@ dir /s /b apt_model\__init__.py     # Windows
 
 ```bash
 # 基础训练
-python -m apt_model train --epochs 10 --batch-size 8
+python -m apt train --epochs 10 --batch-size 8
 
 # 使用自定义数据
-python -m apt_model train --data-path ./data/train.txt --epochs 20
+python -m apt train --data-path ./data/train.txt --epochs 20
 
 # 强制使用 CPU
-python -m apt_model train --force-cpu
+python -m apt train --force-cpu
 ```
 
 ### 启动 WebUI
 
 ```bash
-python -m apt_model.webui.app
+python -m apt.apps.webui.app
 ```
 
 ### 交互式聊天
 
 ```bash
-python -m apt_model chat
+python -m apt chat
 ```
 
 ### 查看帮助
 
 ```bash
 # 查看所有命令
-python -m apt_model console-commands
+python -m apt console-commands
 
 # 查看特定命令帮助
-python -m apt_model console-help train
+python -m apt console-help train
 ```
 
 ## 开发者注意事项

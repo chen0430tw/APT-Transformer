@@ -59,7 +59,7 @@ python test_all_commands.py
 
 ### 文本日志 (.log)
 ```
-[2025-12-16 10:30:00] [INFO] Testing command: python -m apt_model help
+[2025-12-16 10:30:00] [INFO] Testing command: python -m apt help
 [2025-12-16 10:30:01] [SUCCESS] ✓ PASSED: help
 [2025-12-16 10:30:01] [INFO] ⊘ SKIPPED: train - Interactive or long-running
 [2025-12-16 10:30:02] [ERROR] ✗ FAILED: evaluate - Missing dependencies

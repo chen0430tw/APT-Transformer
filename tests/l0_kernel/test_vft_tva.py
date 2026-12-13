@@ -5,12 +5,14 @@ Test script for VFT/TVA module
 """
 
 import torch
-from apt.apt_model.modeling.blocks import (
+from apt.model.layers.blocks import (
     VeinProjector,
     TVAAttention,
     VFTFeedForward,
     VFTBlock,
     create_vft_block,
+)
+from apt.model.layers.blocks.registry import (
     get_attention,
     get_ffn,
     list_attention,

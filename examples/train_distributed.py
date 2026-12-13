@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from apt.apt_model.modeling.apt_model import APTLargeModel, APTConfig
 from apt.apt_model.training.trainer import APTTrainer
-from apt.apt_model.training.gradient_monitor import GradientMonitor
+from apt.trainops.eval.gradient_monitor import GradientMonitor
 from apt.apt_model.utils.tokenizer import SimpleTokenizer
 
 

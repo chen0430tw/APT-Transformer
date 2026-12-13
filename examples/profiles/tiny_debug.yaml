@@ -44,8 +44,8 @@ schedules: {}
 
 # 简单数据
 data:
-  train_path: "./apt_model/train.txt"
-  val_path: "./apt_model/train.txt"  # 复用训练数据
+  train_path: "./data/train.txt"
+  val_path: "./data/train.txt"  # 复用训练数据
   loader: "text_default"
   max_length: 128
 

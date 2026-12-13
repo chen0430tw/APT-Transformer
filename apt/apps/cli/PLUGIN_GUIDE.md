@@ -168,7 +168,7 @@ import apt_model.plugins.my_plugin
 ### 方法3：命令行参数加载（未来功能）
 
 ```bash
-python -m apt_model --load-plugin my_plugin.py my-cmd
+python -m apt --load-plugin my_plugin.py my-cmd
 ```
 
 ## 高级功能

@@ -15,7 +15,7 @@ def safe_print(msg):
 
 def test_command(cmd_name, args=None):
     """测试CLI命令是否可用"""
-    full_args = ['python3', '-m', 'apt_model', cmd_name]
+    full_args = ['python3', '-m', 'apt', cmd_name]
     if args:
         full_args.extend(args)
 
@@ -57,7 +57,7 @@ def main():
 
     for name, cmd, args in tests:
         safe_print(f"\n【测试 {name}】")
-        safe_print(f"  命令: python -m apt_model {cmd} --help")
+        safe_print(f"  命令: python -m apt {cmd} --help")
 
         success, msg = test_command(cmd, args)
 
@@ -85,10 +85,10 @@ def main():
     if failed == 0:
         safe_print("\n🎉 所有核心功能CLI命令可用！")
         safe_print("\n使用示例:")
-        safe_print("  python -m apt_model process-data data.txt")
-        safe_print("  python -m apt_model train --profile lite")
-        safe_print("  python -m apt_model chat")
-        safe_print("  python -m apt_model evaluate model.pt")
+        safe_print("  python -m apt process-data data.txt")
+        safe_print("  python -m apt train --profile lite")
+        safe_print("  python -m apt chat")
+        safe_print("  python -m apt evaluate model.pt")
         return 0
     else:
         safe_print("\n⚠️  部分命令需要检查")

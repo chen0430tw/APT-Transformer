@@ -1,18 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-APT Core Training Module
-
-此模块从 apt_model.training 导入所有训练功能。
-apt_model/ 包含APT的训练实现，apt/ 是框架层。
+旧路径兼容: 重导出 apt.trainops.engine 的全部训练功能。
+(原先指向不存在的 apt.apt_model, 并且有语法错误)
 """
 
-# 重导出apt_model的所有训练功能
-try:
-    from apt.apt_model.training import *  # noqa: F401, F403
-except ImportError:
-
-try:
-    from apt.apt_model.training import __all__
-except ImportError:
-    __all__ = None
+from apt.trainops.engine import *  # noqa: F401, F403
+from apt.trainops.engine import __all__  # noqa: F401

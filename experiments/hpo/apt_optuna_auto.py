@@ -400,7 +400,7 @@ class OptunaTrainer:
         # 构建训练命令 - 添加梯度累积参数
         train_cmd = [
             self.python_path,
-            "-m", "apt_model.main",
+            "-m", "apt",
             "train",
             "--epochs", str(self.epochs),
             "--batch-size", str(batch_size),
@@ -795,7 +795,7 @@ class OptunaTrainer:
                 'cd {}'.format(parent_dir),
                 'echo 开始训练...',
                 'set APT_NO_STDOUT_ENCODING=1',  # 设置环境变量避免stdout编码错误
-                'python -m apt_model.main train ^',
+                'python -m apt train ^',
                 '  --epochs 20 ^',
                 '  --batch-size 8 ^',
                 '  --learning-rate {} ^'.format(base_lr),
@@ -822,7 +822,7 @@ class OptunaTrainer:
                 f.write('cd {}\n'.format(parent_dir))
                 f.write('echo "开始训练..."\n')
                 f.write('export APT_NO_STDOUT_ENCODING=1\n')  # 设置环境变量避免stdout编码错误
-                f.write('python -m apt_model.main train \\\n')
+                f.write('python -m apt train \\\n')
                 f.write('  --epochs 20 \\\n')
                 f.write('  --batch-size 8 \\\n')
                 f.write('  --learning-rate {} \\\n'.format(base_lr))
@@ -1097,7 +1097,7 @@ def main():
                 # 构建最终训练命令
                 final_train_cmd = [
                     trainer.python_path,
-                    "-m", "apt_model.main",
+                    "-m", "apt",
                     "train",
                     "--epochs", "20",  # 完整训练使用20轮
                     "--batch-size", "8",  # 使用更大的批次

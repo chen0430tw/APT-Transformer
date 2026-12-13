@@ -149,7 +149,7 @@ def load_model(path, device=None):
                 f"建议:\n"
                 f"  1. 使用绝对路径: --model-path {os.path.abspath(path)}\n"
                 f"  2. 确保模型文件存在: dir {path} (Windows) 或 ls {path} (Linux)\n"
-                f"  3. 训练新模型: python -m apt_model train"
+                f"  3. 训练新模型: python -m apt train"
             )
 
         path = found_path

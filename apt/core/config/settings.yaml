@@ -25,7 +25,7 @@ tokenizer:
 logging:
   colored_output: true       # 是否使用彩色日志输出
   log_to_file: true         # 是否同时输出到文件
-  log_directory: "apt_model/log"
+  log_directory: "logs"
 
 # 设备设置
 hardware:

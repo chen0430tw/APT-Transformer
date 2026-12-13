@@ -11,7 +11,7 @@ from torch.utils.data import TensorDataset, DataLoader
 # 添加路径
 sys.path.insert(0, '/home/user/APT-Transformer')
 
-from apt_model.modeling.apt_model import (
+from apt.model.architectures.apt_model import (
     APTModel,
     APTModelConfiguration,
     DBCDAC_Optimizer,
@@ -33,6 +33,7 @@ def create_small_apt_config():
         dropout=0.1,
         use_autopoietic=True,     # 启用自生成机制
         use_dbc_dac=True,         # 启用DBC-DAC
+        decoder_only=False,       # 本测试用 seq2seq 前向 model(src, tgt); 正式版默认是 decoder-only
     )
     return config
 

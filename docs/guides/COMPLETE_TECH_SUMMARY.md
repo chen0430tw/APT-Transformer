@@ -1186,7 +1186,7 @@ output = rag_model.generate(
 
 ```bash
 # 启动WebUI
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints --port 7860
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints --port 7860
 
 # 访问: http://localhost:7860
 ```
@@ -1202,7 +1202,7 @@ python -m apt_model.webui.app --checkpoint-dir ./checkpoints --port 7860
 
 ```bash
 # 启动API服务器
-python -m apt_model.api.server --port 8000
+python -m apt.apps.api.server --port 8000
 
 # 访问API文档: http://localhost:8000/docs
 ```
@@ -1298,10 +1298,10 @@ python -m apt_model.cli debug off
 
 ```bash
 # 基础训练
-python -m apt_model train --data data.txt --epochs 10
+python -m apt train --data data.txt --epochs 10
 
 # 分布式训练
-python -m apt_model train --data data.txt --distributed --num-gpus 4
+python -m apt train --data data.txt --distributed --num-gpus 4
 
 # 启用虚拟Blackwell
 python training/start_training.py  # 自动启用所有优化
@@ -1311,13 +1311,13 @@ python training/start_training.py  # 自动启用所有优化
 
 ```bash
 # 交互式生成
-python -m apt_model chat
+python -m apt chat
 
 # 批量推理
-python -m apt_model generate --input prompts.txt --output results.txt
+python -m apt generate --input prompts.txt --output results.txt
 
 # WebUI
-python -m apt_model.webui.app
+python -m apt.apps.webui.app
 ```
 
 ### 13.3 一键启用优化
@@ -1479,7 +1479,7 @@ pip install -r requirements.txt
 python -c "import apt_model.optimization.vb_global as vb; vb.enable()"
 
 # 开始训练
-python -m apt_model train --data data.txt --epochs 10
+python -m apt train --data data.txt --epochs 10
 ```
 
 ---

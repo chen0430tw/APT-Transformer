@@ -38,14 +38,14 @@ Package a model directory into APX format:
 
 ```bash
 # Basic usage
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src path/to/model \
     --out output.apx \
     --name my-model \
     --version 1.0.0
 
 # Full mode with HuggingFace adapter (default)
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./models/llama-7b \
     --out ./packages/llama-7b.apx \
     --name llama-7b \
@@ -54,7 +54,7 @@ python -m apt_model pack-apx \
     --mode full
 
 # Thin mode (placeholders only, for development)
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./models/gpt2 \
     --out ./packages/gpt2-thin.apx \
     --name gpt2 \
@@ -62,7 +62,7 @@ python -m apt_model pack-apx \
     --mode thin
 
 # Explicit capabilities
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./models/mixtral-moe \
     --out ./packages/mixtral.apx \
     --name mixtral-moe \
@@ -71,7 +71,7 @@ python -m apt_model pack-apx \
     --capability tva
 
 # With compose settings
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./models/my-model \
     --out ./packages/my-model.apx \
     --name my-model \
@@ -101,7 +101,7 @@ python -m apt_model pack-apx \
 Auto-detect model capabilities:
 
 ```bash
-python -m apt_model detect-capabilities --src path/to/model
+python -m apt detect-capabilities --src path/to/model
 ```
 
 Detects:
@@ -117,7 +117,7 @@ Detects:
 Detect model framework:
 
 ```bash
-python -m apt_model detect-framework --src path/to/model
+python -m apt detect-framework --src path/to/model
 ```
 
 Detects:
@@ -130,7 +130,7 @@ Detects:
 Display information about an APX package:
 
 ```bash
-python -m apt_model apx-info --apx model.apx
+python -m apt apx-info --apx model.apx
 ```
 
 ## Python API
@@ -246,7 +246,7 @@ Detected by:
 - **Use case**: Production deployment, model sharing
 
 ```bash
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./models/my-model \
     --out ./packages/my-model-full.apx \
     --name my-model \
@@ -262,7 +262,7 @@ python -m apt_model pack-apx \
 - **Use case**: Development, testing, version control
 
 ```bash
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./models/my-model \
     --out ./packages/my-model-thin.apx \
     --name my-model \
@@ -323,39 +323,39 @@ Auto-detection is enabled by default and recommended:
 
 ```bash
 # Good: Auto-detection enabled (default)
-python -m apt_model pack-apx --src ./model --out model.apx --name model --version 1.0.0
+python -m apt pack-apx --src ./model --out model.apx --name model --version 1.0.0
 
 # Only disable if you know what you're doing
-python -m apt_model pack-apx --src ./model --out model.apx --name model --version 1.0.0 --no-auto-detect
+python -m apt pack-apx --src ./model --out model.apx --name model --version 1.0.0 --no-auto-detect
 ```
 
 ### 2. Use Full Mode for Distribution
 
 ```bash
 # Production distribution
-python -m apt_model pack-apx --src ./model --out model-v1.0.apx --name model --version 1.0.0 --mode full
+python -m apt pack-apx --src ./model --out model-v1.0.apx --name model --version 1.0.0 --mode full
 
 # Development/testing
-python -m apt_model pack-apx --src ./model --out model-dev.apx --name model --version 0.1.0 --mode thin
+python -m apt pack-apx --src ./model --out model-dev.apx --name model --version 0.1.0 --mode thin
 ```
 
 ### 3. Version Your Packages
 
 ```bash
 # Semantic versioning
-python -m apt_model pack-apx --src ./model --out model-v1.0.0.apx --name model --version 1.0.0
-python -m apt_model pack-apx --src ./model --out model-v1.1.0.apx --name model --version 1.1.0
-python -m apt_model pack-apx --src ./model --out model-v2.0.0.apx --name model --version 2.0.0
+python -m apt pack-apx --src ./model --out model-v1.0.0.apx --name model --version 1.0.0
+python -m apt pack-apx --src ./model --out model-v1.1.0.apx --name model --version 1.1.0
+python -m apt pack-apx --src ./model --out model-v2.0.0.apx --name model --version 2.0.0
 ```
 
 ### 4. Check Capabilities Before Packaging
 
 ```bash
 # Detect capabilities first
-python -m apt_model detect-capabilities --src ./model
+python -m apt detect-capabilities --src ./model
 
 # Then package with appropriate settings
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./model \
     --out model.apx \
     --name model \
@@ -370,7 +370,7 @@ python -m apt_model pack-apx \
 
 ```bash
 # Specify config file explicitly
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./model \
     --out model.apx \
     --name model \
@@ -382,7 +382,7 @@ python -m apt_model pack-apx \
 
 ```bash
 # Specify weight glob pattern
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./model \
     --out model.apx \
     --name model \
@@ -395,7 +395,7 @@ python -m apt_model pack-apx \
 This is normal for simple models without MoE, RAG, or other advanced features. You can add explicit capabilities:
 
 ```bash
-python -m apt_model pack-apx \
+python -m apt pack-apx \
     --src ./model \
     --out model.apx \
     --name model \
@@ -409,12 +409,12 @@ APX tools are fully integrated into APT-CLI. All commands are available through 
 
 ```bash
 # Check available APX commands
-python -m apt_model help
+python -m apt help
 
 # Use APX commands
-python -m apt_model pack-apx --src ./model --out model.apx --name model --version 1.0.0
-python -m apt_model detect-capabilities --src ./model
-python -m apt_model apx-info --apx model.apx
+python -m apt pack-apx --src ./model --out model.apx --name model --version 1.0.0
+python -m apt detect-capabilities --src ./model
+python -m apt apx-info --apx model.apx
 ```
 
 ## Architecture

@@ -23,7 +23,7 @@ covariance=True (命令行 --covariance) 时微调期间继续做协变 (反思 
     ckpt = fine_tune_model("apt_b430.pt", "book.md,sft/self_cog.json*100", epochs=3, text_ratio=0.5)
 
 命令行:
-    python -m apt_model fine-tune --model-path apt_b430.pt --data-path book.md --max-steps 3000 \\
+    python -m apt fine-tune --model-path apt_b430.pt --data-path book.md --max-steps 3000 \\
         --learning-rate 5e-5 --save-path ft_book [--covariance]
 """
 

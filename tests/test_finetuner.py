@@ -156,7 +156,7 @@ def test_fine_tune_dry_run(tmp_path, tokenizer_file, monkeypatch):
         t.fine_tune("book.md", dry_run=True)
 
 
-@pytest.mark.parametrize("cli_mod", ["apt.apps.cli.commands", "apt_model.cli.commands"])
+@pytest.mark.parametrize("cli_mod", ["apt.apps.cli.commands"])
 def test_cli_rejects_unsupported_options(cli_mod, monkeypatch):
     import importlib
     import types

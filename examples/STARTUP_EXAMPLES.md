@@ -8,7 +8,7 @@
 
 ### 基础启动
 ```bash
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
 ```
 
 ### 启动输出：
@@ -47,7 +47,7 @@ To create a public link, set `share=True` in `launch()`.
 
 ### 带认证的启动
 ```bash
-python -m apt_model.webui.app \
+python -m apt.apps.webui.app \
   --checkpoint-dir ./checkpoints \
   --username admin \
   --password your_password \
@@ -90,7 +90,7 @@ python -m apt_model.webui.app \
 
 ### 公共分享模式
 ```bash
-python -m apt_model.webui.app \
+python -m apt.apps.webui.app \
   --checkpoint-dir ./checkpoints \
   --share
 ```
@@ -134,7 +134,7 @@ This share link expires in 72 hours.
 
 ### 基础启动
 ```bash
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 ```
 
 ### 启动输出：
@@ -193,7 +193,7 @@ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
 
 ### 带自定义API Key的启动
 ```bash
-python -m apt_model.api.server \
+python -m apt.apps.api.server \
   --checkpoint-dir ./checkpoints \
   --api-key "my-secret-api-key-12345" \
   --port 8000
@@ -249,7 +249,7 @@ python -m apt_model.api.server \
 
 ### 开发模式（热重载）
 ```bash
-python -m apt_model.api.server \
+python -m apt.apps.api.server \
   --checkpoint-dir ./checkpoints \
   --reload \
   --port 8000
@@ -350,7 +350,7 @@ INFO:     Application startup complete.
 
 ### WebUI
 ```bash
-python -m apt_model.webui.app \
+python -m apt.apps.webui.app \
   --checkpoint-dir <路径> \
   --port <端口> \
   --host <主机地址> \
@@ -361,7 +361,7 @@ python -m apt_model.webui.app \
 
 ### API Server
 ```bash
-python -m apt_model.api.server \
+python -m apt.apps.api.server \
   --checkpoint-dir <路径> \
   --port <端口> \
   --host <主机地址> \

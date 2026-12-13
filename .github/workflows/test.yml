@@ -33,7 +33,7 @@ jobs:
     - name: Run tests
       run: |
         pytest tests/ \
-          --cov=apt_model \
+          --cov=apt \
           --cov-report=xml \
           --cov-report=term-missing \
           -n auto \
@@ -65,22 +65,22 @@ jobs:
 
     - name: Check formatting with black
       run: |
-        black --check apt_model/ tests/ examples/
+        black --check apt/ tests/ examples/
 
     - name: Check import sorting with isort
       run: |
-        isort --check-only apt_model/ tests/ examples/
+        isort --check-only apt/ tests/ examples/
 
     - name: Lint with flake8
       run: |
         # Stop the build if there are Python syntax errors or undefined names
-        flake8 apt_model/ --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 apt/ --count --select=E9,F63,F7,F82 --show-source --statistics
         # Exit-zero treats all errors as warnings
-        flake8 apt_model/ --count --exit-zero --max-complexity=10 --max-line-length=120 --statistics
+        flake8 apt/ --count --exit-zero --max-complexity=10 --max-line-length=120 --statistics
 
     - name: Type check with mypy
       run: |
-        mypy apt_model/ --ignore-missing-imports --no-strict-optional
+        mypy apt/ --ignore-missing-imports --no-strict-optional
       continue-on-error: true  # Type checking is advisory
 
   security:
@@ -100,7 +100,7 @@ jobs:
 
     - name: Run Bandit security scan
       run: |
-        bandit -r apt_model/ -ll -f json -o bandit-report.json
+        bandit -r apt/ -ll -f json -o bandit-report.json
       continue-on-error: true
 
     - name: Check dependencies with Safety

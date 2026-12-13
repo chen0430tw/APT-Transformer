@@ -37,13 +37,13 @@ Profile 是预定义的配置文件，包含了一组优化的参数设置，适
 
 ```bash
 # 使用 lite profile 训练
-python -m apt_model train --profile lite
+python -m apt train --profile lite
 
 # 使用 pro profile 训练并指定 epochs
-python -m apt_model train --profile pro --epochs 50
+python -m apt train --profile pro --epochs 50
 
 # 使用 full profile 进行评估
-python -m apt_model evaluate --profile full
+python -m apt evaluate --profile full
 ```
 
 #### Profile 内容示例
@@ -86,13 +86,13 @@ optimization:
 
 ```bash
 # 基本用法 - 训练、评估、可视化
-python -m apt_model pipeline --commands "train,evaluate,visualize"
+python -m apt pipeline --commands "train,evaluate,visualize"
 
 # 完整的工作流
-python -m apt_model pipeline --commands "train,fine-tune,evaluate,compare,backup"
+python -m apt pipeline --commands "train,fine-tune,evaluate,compare,backup"
 
 # 结合 profile 使用
-python -m apt_model pipeline --profile pro --commands "train,evaluate"
+python -m apt pipeline --profile pro --commands "train,evaluate"
 ```
 
 #### 命令列表格式
@@ -181,9 +181,9 @@ python -m apt_model pipeline --profile pro --commands "train,evaluate"
 
 ```bash
 # 查看所有可用模块及其状态
-python -m apt_model list-modules
+python -m apt list-modules
 # 或使用别名
-python -m apt_model modules
+python -m apt modules
 ```
 
 输出示例：
@@ -215,33 +215,33 @@ Disabled: 8
 
 ```bash
 # 仅启用 L0 和 L1
-python -m apt_model train --enable-modules "L0,L1"
+python -m apt train --enable-modules "L0,L1"
 
 # 启用核心层级和监控插件
-python -m apt_model train --enable-modules "L0,L1,L2,monitoring"
+python -m apt train --enable-modules "L0,L1,L2,monitoring"
 
 # 启用强化学习相关模块
-python -m apt_model train --enable-modules "L0,rl"
+python -m apt train --enable-modules "L0,rl"
 ```
 
 ##### 禁用特定模块
 
 ```bash
 # 禁用实验性功能
-python -m apt_model train --disable-modules "experimental"
+python -m apt train --disable-modules "experimental"
 
 # 禁用所有监控和可视化
-python -m apt_model train --disable-modules "monitoring,visualization"
+python -m apt train --disable-modules "monitoring,visualization"
 
 # 仅使用核心功能（禁用所有高级特性）
-python -m apt_model train --disable-modules "L2,L3,experimental"
+python -m apt train --disable-modules "L2,L3,experimental"
 ```
 
 ##### 组合使用
 
 ```bash
 # 启用 L0 和 L1，同时禁用实验性功能
-python -m apt_model train --enable-modules "L0,L1" --disable-modules "experimental"
+python -m apt train --enable-modules "L0,L1" --disable-modules "experimental"
 ```
 
 #### 模块选择规则
@@ -261,7 +261,7 @@ python -m apt_model train --enable-modules "L0,L1" --disable-modules "experiment
 
 ```bash
 # 使用 lite profile，仅启用核心模块，执行训练和评估
-python -m apt_model pipeline \
+python -m apt pipeline \
   --profile lite \
   --enable-modules "L0,L1" \
   --commands "train,evaluate"
@@ -271,7 +271,7 @@ python -m apt_model pipeline \
 
 ```bash
 # 使用 pro profile，启用监控和评估，完整训练流程
-python -m apt_model pipeline \
+python -m apt pipeline \
   --profile pro \
   --enable-modules "L0,L1,L2,monitoring,evaluation" \
   --commands "train,fine-tune,evaluate,visualize,backup"
@@ -281,7 +281,7 @@ python -m apt_model pipeline \
 
 ```bash
 # 使用 standard profile，启用 RL 插件
-python -m apt_model train \
+python -m apt train \
   --profile standard \
   --enable-modules "L0,L1,rl" \
   --epochs 100
@@ -291,7 +291,7 @@ python -m apt_model train \
 
 ```bash
 # 仅使用核心功能，禁用所有可选模块
-python -m apt_model train \
+python -m apt train \
   --profile lite \
   --enable-modules "L0" \
   --disable-modules "L1,L2,L3,experimental" \
@@ -327,7 +327,7 @@ cp profiles/standard.yaml profiles/my-custom.yaml
 vim profiles/my-custom.yaml
 
 # 3. 使用自定义 profile
-python -m apt_model train --profile my-custom
+python -m apt train --profile my-custom
 ```
 
 ### 环境变量
@@ -338,7 +338,7 @@ python -m apt_model train --profile my-custom
 export APT_PROFILE=pro
 export APT_ENABLE_MODULES="L0,L1,monitoring"
 
-python -m apt_model train
+python -m apt train
 ```
 
 ---
@@ -378,8 +378,8 @@ python -m apt_model train
 ls -la profiles/
 
 # 确保使用正确的 profile 名称
-python -m apt_model train --profile lite  # 正确
-python -m apt_model train --profile lite.yaml  # 错误 - 不要加 .yaml
+python -m apt train --profile lite  # 正确
+python -m apt train --profile lite.yaml  # 错误 - 不要加 .yaml
 ```
 
 ### 问题 2: 模块未找到
@@ -389,11 +389,11 @@ python -m apt_model train --profile lite.yaml  # 错误 - 不要加 .yaml
 **解决**:
 ```bash
 # 查看所有可用模块
-python -m apt_model list-modules
+python -m apt list-modules
 
 # 使用正确的模块名称（大小写敏感）
-python -m apt_model train --enable-modules "L0,L1"  # 正确
-python -m apt_model train --enable-modules "l0,l1"  # 错误
+python -m apt train --enable-modules "L0,L1"  # 正确
+python -m apt train --enable-modules "l0,l1"  # 错误
 ```
 
 ### 问题 3: 命令管道中断
@@ -403,10 +403,10 @@ python -m apt_model train --enable-modules "l0,l1"  # 错误
 **解决**:
 ```bash
 # 单独执行失败的命令以获取详细错误
-python -m apt_model xxx --verbose
+python -m apt xxx --verbose
 
 # 使用 --verbose 标志查看详细日志
-python -m apt_model pipeline --verbose --commands "train,evaluate"
+python -m apt pipeline --verbose --commands "train,evaluate"
 ```
 
 ---
@@ -439,16 +439,16 @@ python -m apt_model pipeline --verbose --commands "train,evaluate"
 **快速示例**:
 ```bash
 # MoE 训练
-python -m apt_model train-moe --num-experts 8
+python -m apt train-moe --num-experts 8
 
 # Virtual Blackwell 模拟
-python -m apt_model blackwell-simulate
+python -m apt blackwell-simulate
 
 # RAG 查询
-python -m apt_model rag-query --query "你的问题"
+python -m apt rag-query --query "你的问题"
 
 # MXFP4 量化
-python -m apt_model quantize-mxfp4
+python -m apt quantize-mxfp4
 ```
 
 ---
@@ -459,31 +459,31 @@ python -m apt_model quantize-mxfp4
 
 ```bash
 # Step 1: 列出可用模块
-python -m apt_model list-modules
+python -m apt list-modules
 
 # Step 2: 使用 lite profile 训练
-python -m apt_model train --profile lite --epochs 5
+python -m apt train --profile lite --epochs 5
 
 # Step 3: 评估模型
-python -m apt_model evaluate --profile lite
+python -m apt evaluate --profile lite
 
 # Step 4: 使用管道自动化
-python -m apt_model pipeline --profile lite --commands "train,evaluate"
+python -m apt pipeline --profile lite --commands "train,evaluate"
 ```
 
 ### 教程 2: 强化学习训练
 
 ```bash
 # Step 1: 启用 RL 模块
-python -m apt_model train \
+python -m apt train \
   --enable-modules "L0,L1,rl" \
   --epochs 50
 
 # Step 2: 使用 RLHF 训练器（通过插件）
-python -m apt_model plugins-enable rlhf_trainer_plugin
+python -m apt plugins-enable rlhf_trainer_plugin
 
 # Step 3: 运行 RLHF 训练
-python -m apt_model train-hf --profile pro
+python -m apt train-hf --profile pro
 ```
 
 ---

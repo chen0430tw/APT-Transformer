@@ -3,7 +3,7 @@
 """
 HLBD module entry point
 
-Allows running: python -m apt_model.data.hlbd
+Allows running: python -m apt.core.data.hlbd
 """
 
 from .hlbd import main

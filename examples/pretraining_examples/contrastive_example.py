@@ -11,7 +11,7 @@
 import torch
 import torch.nn as nn
 import logging
-from apt.apt_model.pretraining import create_contrastive_pretrainer, ContrastiveConfig
+from apt.core.pretraining import create_contrastive_pretrainer, ContrastiveConfig
 from apt.core.pretraining.contrastive_pretrain import TextAugmentation
 
 logging.basicConfig(level=logging.INFO)

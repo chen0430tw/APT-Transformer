@@ -23,7 +23,7 @@ echo
 
 export APT_NO_STDOUT_ENCODING=1
 
-python -m apt_model train \
+python -m apt train \
   --epochs 20 \
   --batch-size 8 \
   --learning-rate 2.418394206230888e-05 \

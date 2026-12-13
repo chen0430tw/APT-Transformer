@@ -30,13 +30,13 @@
 
 ```bash
 # 对话 SFT
-python -m apt_model fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000 --learning-rate 5e-5
+python -m apt fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000 --learning-rate 5e-5
 
 # 本地纯文本继续预训练, 按遍数换算步数
-python -m apt_model fine-tune --model-path apt.pt --data-path book.md --epochs 3 --batch-size 8
+python -m apt fine-tune --model-path apt.pt --data-path book.md --epochs 3 --batch-size 8
 
 # 学一本书 + 对话回放防遗忘 (纯文本 50%)
-python -m apt_model fine-tune --model-path apt.pt \
+python -m apt fine-tune --model-path apt.pt \
   --data-path "book.md,sft/self_cog.json*100,sft/hlbd_sft_replay.json*4" --text-ratio 0.5 --epochs 20
 ```
 

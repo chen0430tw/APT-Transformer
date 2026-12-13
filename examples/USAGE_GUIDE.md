@@ -57,7 +57,7 @@ The WebUI provides a browser-based interface for training monitoring, gradient v
 
 ```bash
 # Launch WebUI
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints --port 7860
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints --port 7860
 
 # Or from Python
 python -c "from apt_model.webui import launch_webui; launch_webui(checkpoint_dir='./checkpoints')"
@@ -155,7 +155,7 @@ The REST API provides programmatic access to model inference, training monitorin
 
 ```bash
 # Launch API server
-python -m apt_model.api.server --checkpoint-dir ./checkpoints --port 8000
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints --port 8000
 
 # Or from Python
 python -c "from apt_model.api import run_server; run_server(checkpoint_dir='./checkpoints')"
@@ -479,7 +479,7 @@ with open('gradient_export.json', 'w') as f:
     json.dump(webui_data, f)
 
 print("✅ Training complete!")
-print("📊 View in WebUI: python -m apt_model.webui.app --checkpoint-dir ./checkpoints")
+print("📊 View in WebUI: python -m apt.apps.webui.app --checkpoint-dir ./checkpoints")
 print("🔮 Gradient data: gradient_export.json")
 ```
 
@@ -501,7 +501,7 @@ app = create_app(checkpoint_dir='./checkpoints')
 # Auto-load best checkpoint on startup
 @app.on_event("startup")
 async def load_best_checkpoint():
-    from apt_model.api.server import api_state
+    from apt.apps.api.server import api_state
 
     ckpt_dir = Path(api_state.checkpoint_dir)
     best_ckpt = ckpt_dir / 'checkpoint_best.pt'
@@ -539,12 +539,12 @@ if __name__ == '__main__':
   --save-dir ./distributed_checkpoints
 
 # 2. After training, launch WebUI to visualize results
-python -m apt_model.webui.app \
+python -m apt.apps.webui.app \
   --checkpoint-dir ./distributed_checkpoints \
   --port 7860 &
 
 # 3. Launch API server for inference
-python -m apt_model.api.server \
+python -m apt.apps.api.server \
   --checkpoint-dir ./distributed_checkpoints \
   --port 8000 &
 

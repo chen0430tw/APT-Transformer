@@ -395,7 +395,7 @@ def run_chat_command(args):
         logger.error(f"聊天过程中出错: {e}")
         logger.error(traceback.format_exc())
         print(f"错误: {e}")
-        print("如果您还没有训练模型，请先运行 'python -m apt_model train' 命令训练模型。")
+        print("如果您还没有训练模型，请先运行 'python -m apt train' 命令训练模型。")
         return 1
 
 
@@ -795,9 +795,9 @@ def run_info_command(args):
     显示模型或数据集的详细信息
 
     用法:
-        python -m apt_model info --model ./apt_model
-        python -m apt_model info --data train.txt
-        python -m apt_model info --model ./model --verbose
+        python -m apt info --model ./apt_model
+        python -m apt info --data train.txt
+        python -m apt info --model ./model --verbose
 
     参数:
         args: 命令行参数
@@ -928,10 +928,10 @@ def run_list_command(args):
     列出可用的模型、数据集和检查点
 
     用法:
-        python -m apt_model list
-        python -m apt_model list --type models
-        python -m apt_model list --type data
-        python -m apt_model list --dir ./custom_path
+        python -m apt list
+        python -m apt list --type models
+        python -m apt list --type data
+        python -m apt list --dir ./custom_path
 
     参数:
         args: 命令行参数
@@ -1055,9 +1055,9 @@ def run_prune_command(args):
     删除旧的模型、检查点或缓存文件
 
     用法:
-        python -m apt_model prune --type checkpoints --keep 3
-        python -m apt_model prune --type cache
-        python -m apt_model prune --type old --days 30
+        python -m apt prune --type checkpoints --keep 3
+        python -m apt prune --type cache
+        python -m apt prune --type old --days 30
 
     参数:
         args: 命令行参数
@@ -1240,9 +1240,9 @@ def run_size_command(args):
     计算模型、数据集或目录的大小
 
     用法:
-        python -m apt_model size --model ./apt_model
-        python -m apt_model size --data train.txt
-        python -m apt_model size --dir ./checkpoints
+        python -m apt size --model ./apt_model
+        python -m apt size --data train.txt
+        python -m apt size --dir ./checkpoints
 
     参数:
         args: 命令行参数
@@ -1474,9 +1474,9 @@ def run_test_command(args):
     测试模型的生成能力和性能
 
     用法:
-        python -m apt_model test --model ./apt_model
-        python -m apt_model test --model ./model --prompt "测试文本"
-        python -m apt_model test --model ./model --test-file test_prompts.txt
+        python -m apt test --model ./apt_model
+        python -m apt test --model ./model --prompt "测试文本"
+        python -m apt test --model ./model --test-file test_prompts.txt
 
     参数:
         args: 命令行参数
@@ -1614,8 +1614,8 @@ def run_compare_command(args):
     比较多个模型的性能
 
     用法:
-        python -m apt_model compare --models model1:path1 model2:path2 --prompts "test prompt"
-        python -m apt_model compare --models base:./apt_model fine:./apt_model_finetuned
+        python -m apt compare --models model1:path1 model2:path2 --prompts "test prompt"
+        python -m apt compare --models base:./apt_model fine:./apt_model_finetuned
 
     参数:
         args: 命令行参数
@@ -1683,9 +1683,9 @@ def run_train_hf_command(args):
     训练 HuggingFace 兼容的模型
 
     用法:
-        python -m apt_model train-hf --model gpt2 --data train.txt
-        python -m apt_model train-hf --model bert-base-chinese --data corpus.txt --task mlm
-        python -m apt_model train-hf --model t5-small --data seq2seq_data.json --task seq2seq
+        python -m apt train-hf --model gpt2 --data train.txt
+        python -m apt train-hf --model bert-base-chinese --data corpus.txt --task mlm
+        python -m apt train-hf --model t5-small --data seq2seq_data.json --task seq2seq
 
     参数:
         args: 命令行参数
@@ -1808,8 +1808,8 @@ def run_distill_command(args):
     执行知识蒸馏训练
 
     用法:
-        python -m apt_model distill --teacher-model gpt2 --student-model ./student --data train.txt
-        python -m apt_model distill --teacher-api openai --student-model ./student --temperature 4.0
+        python -m apt distill --teacher-model gpt2 --student-model ./student --data train.txt
+        python -m apt distill --teacher-api openai --student-model ./student --temperature 4.0
 
     参数:
         args: 命令行参数
@@ -1898,8 +1898,8 @@ def run_train_reasoning_command(args):
 
     try:
         # Import reasoning training
-        from apt.apt_model.training.train_reasoning import train_reasoning_model, load_reasoning_dataset
-        from apt.apt_model.modeling.gpt4o_model import VeinSubspaceShared
+        from apt.trainops.engine.train_reasoning import train_reasoning_model, load_reasoning_dataset
+        from apt.model.architectures.gpt4o_model import VeinSubspaceShared
 
         # Load base model (placeholder - should load actual model)
         logger.info("加载基础模型...")
@@ -1954,8 +1954,8 @@ def run_process_data_command(args):
     处理和清洗数据集
 
     用法:
-        python -m apt_model process-data --input raw_data.txt --output clean_data.txt
-        python -m apt_model process-data --input data.json --output processed.json --language zh --clean
+        python -m apt process-data --input raw_data.txt --output clean_data.txt
+        python -m apt process-data --input data.json --output processed.json --language zh --clean
 
     参数:
         args: 命令行参数
@@ -2045,9 +2045,9 @@ def run_backup_command(args):
     备份模型、检查点或数据
 
     用法:
-        python -m apt_model backup --model ./apt_model --output ./backups
-        python -m apt_model backup --dir ./checkpoints --output ./backups/checkpoints.tar.gz
-        python -m apt_model backup --model ./model --compress
+        python -m apt backup --model ./apt_model --output ./backups
+        python -m apt backup --dir ./checkpoints --output ./backups/checkpoints.tar.gz
+        python -m apt backup --model ./model --compress
 
     参数:
         args: 命令行参数
@@ -2193,9 +2193,9 @@ def run_upload_command(args):
     上传模型到 HuggingFace Hub 或其他平台
 
     用法:
-        python -m apt_model upload --model ./apt_model --repo username/model-name
-        python -m apt_model upload --model ./model --repo user/repo --platform huggingface
-        python -m apt_model upload --model ./model --repo user/repo --private
+        python -m apt upload --model ./apt_model --repo username/model-name
+        python -m apt upload --model ./model --repo user/repo --platform huggingface
+        python -m apt upload --model ./model --repo user/repo --private
 
     参数:
         args: 命令行参数
@@ -2329,8 +2329,8 @@ def run_export_ollama_command(args):
     导出模型为 Ollama 格式
 
     用法:
-        python -m apt_model export-ollama --model ./apt_model --output ./ollama_model
-        python -m apt_model export-ollama --model ./model --output ./ollama --quantization Q4_K_M
+        python -m apt export-ollama --model ./apt_model --output ./ollama_model
+        python -m apt export-ollama --model ./model --output ./ollama --quantization Q4_K_M
 
     参数:
         args: 命令行参数
@@ -2341,7 +2341,7 @@ def run_export_ollama_command(args):
     logger, lang_manager, device = _initialize_common(args)
 
     try:
-        from apt.apt_model.plugins.ollama_export_plugin import OllamaExportPlugin
+        from apt.apps.plugins.integration.ollama_export_plugin import OllamaExportPlugin
 
         # 获取模型路径
         model_path = getattr(args, 'model', None)
@@ -2410,11 +2410,11 @@ def run_fine_tune_command(args):
 
     用法:
         # 对话 SFT (.json / .jsonl)
-        python -m apt_model fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000
+        python -m apt fine-tune --model-path apt.pt --data-path chat.json --max-steps 3000
         # 本地纯文本继续预训练 (.txt / .md / 目录)
-        python -m apt_model fine-tune --model-path apt.pt --data-path book.md --epochs 3
+        python -m apt fine-tune --model-path apt.pt --data-path book.md --epochs 3
         # 纯文本 + 对话回放混合 (纯文本块占 --text-ratio)
-        python -m apt_model fine-tune --model-path apt.pt --data-path book.md,self_cog.json*100 --text-ratio 0.5
+        python -m apt fine-tune --model-path apt.pt --data-path book.md,self_cog.json*100 --text-ratio 0.5
 
     参数:
         args: 命令行参数
@@ -2489,12 +2489,12 @@ def run_config_command(args):
     配置管理命令 - 管理全局配置
 
     用法:
-        python -m apt_model config --show                    # 显示所有配置
-        python -m apt_model config --set-debug on            # 启用Debug模式
-        python -m apt_model config --set-debug off           # 禁用Debug模式
-        python -m apt_model config --get debug.enabled       # 获取特定配置
-        python -m apt_model config --set training.default_epochs 30  # 设置默认epochs
-        python -m apt_model config --reset                   # 重置为默认配置
+        python -m apt config --show                    # 显示所有配置
+        python -m apt config --set-debug on            # 启用Debug模式
+        python -m apt config --set-debug off           # 禁用Debug模式
+        python -m apt config --get debug.enabled       # 获取特定配置
+        python -m apt config --set training.default_epochs 30  # 设置默认epochs
+        python -m apt config --reset                   # 重置为默认配置
     """
     from apt.core.config.settings_manager import settings, enable_debug, disable_debug
     import yaml
@@ -2570,11 +2570,11 @@ def run_config_command(args):
     print("  --reset                    重置为默认配置")
     print()
     print("示例:")
-    print("  python -m apt_model config --show")
-    print("  python -m apt_model config --set-debug on")
-    print("  python -m apt_model config --set-debug off")
-    print("  python -m apt_model config --get debug.enabled")
-    print("  python -m apt_model config --set training.default_epochs 30")
+    print("  python -m apt config --show")
+    print("  python -m apt config --set-debug on")
+    print("  python -m apt config --set-debug off")
+    print("  python -m apt config --get debug.enabled")
+    print("  python -m apt config --set training.default_epochs 30")
     print()
     print(f"配置文件位置: {settings.CONFIG_FILE}")
 
@@ -2586,11 +2586,11 @@ def run_debug_command(args):
     执行Debug命令 - 诊断和调试工具
 
     用法:
-        python -m apt_model debug --type io          # 检查IO和环境
-        python -m apt_model debug --type model       # 检查模型架构
-        python -m apt_model debug --type data        # 检查数据加载
-        python -m apt_model debug --type tokenizer   # 检查分词器
-        python -m apt_model debug                    # 执行所有检查
+        python -m apt debug --type io          # 检查IO和环境
+        python -m apt debug --type model       # 检查模型架构
+        python -m apt debug --type data        # 检查数据加载
+        python -m apt debug --type tokenizer   # 检查分词器
+        python -m apt debug                    # 执行所有检查
     """
     print("=" * 60)
     print("APT Debug Mode - 系统诊断工具")
@@ -2834,7 +2834,7 @@ def show_help(args=None):
     print(" 🚀 APT Model - Autopoietic Transformer")
     print("="*70)
     print("\n用法:")
-    print("  python -m apt_model <命令> [选项]")
+    print("  python -m apt <命令> [选项]")
     print("\n可用命令:")
 
     # 按类别显示命令（使用缓存的注册表，不重新初始化）
@@ -2859,10 +2859,10 @@ def show_help(args=None):
     print("  --language LANG     - 界面语言 (默认: zh_CN)")
     print("  --force-cpu         - 强制使用CPU")
     print("\n示例:")
-    print("  python -m apt_model train")
-    print("  python -m apt_model train --epochs 10")
-    print("  python -m apt_model chat")
-    print("  python -m apt_model evaluate")
+    print("  python -m apt train")
+    print("  python -m apt train --epochs 10")
+    print("  python -m apt chat")
+    print("  python -m apt evaluate")
 
     return 0
 
@@ -2876,7 +2876,7 @@ def run_train_moe_command(args):
     MoE (Mixture of Experts) 训练命令
 
     用法:
-        python -m apt_model train-moe --num-experts 8 --top-k 2
+        python -m apt train-moe --num-experts 8 --top-k 2
     """
     print("🚀 APT MoE (Mixture of Experts) Training")
     print("=" * 60)
@@ -2927,7 +2927,7 @@ def run_blackwell_simulate_command(args):
     --num-gpus / --mode / --max-gpu-mb / --enable-quantization 参数仍被接受但不再有作用。
 
     用法:
-        python -m apt_model blackwell-simulate
+        python -m apt blackwell-simulate
     """
     print("🔎 APT Virtual Blackwell 能力检查")
     print("=" * 60)
@@ -2966,8 +2966,8 @@ def run_aim_memory_command(args):
     AIM (Advanced In-context Memory) 管理命令
 
     用法:
-        python -m apt_model aim-memory --aim-operation status
-        python -m apt_model aim-memory --aim-operation clear
+        python -m apt aim-memory --aim-operation status
+        python -m apt aim-memory --aim-operation clear
     """
     print("🧠 APT AIM Memory Management")
     print("=" * 60)
@@ -3021,7 +3021,7 @@ def run_npu_accelerate_command(args):
     NPU 加速命令
 
     用法:
-        python -m apt_model npu-accelerate --npu-type ascend
+        python -m apt npu-accelerate --npu-type ascend
     """
     print("⚡ APT NPU Acceleration")
     print("=" * 60)
@@ -3068,8 +3068,8 @@ def run_rag_query_command(args):
     RAG (Retrieval-Augmented Generation) 查询命令
 
     用法:
-        python -m apt_model rag-query --query "What is APT?"
-        python -m apt_model rag-query --query "..." --use-kg
+        python -m apt rag-query --query "What is APT?"
+        python -m apt rag-query --query "..." --use-kg
     """
     print("🔍 APT RAG Query")
     print("=" * 60)
@@ -3082,8 +3082,8 @@ def run_rag_query_command(args):
         print("❌ Error: --query parameter is required")
         print()
         print("Usage:")
-        print("  python -m apt_model rag-query --query \"Your question\"")
-        print("  python -m apt_model rag-query --query \"...\" --use-kg")
+        print("  python -m apt rag-query --query \"Your question\"")
+        print("  python -m apt rag-query --query \"...\" --use-kg")
         return 1
 
     try:
@@ -3118,7 +3118,7 @@ def run_quantize_mxfp4_command(args):
     MXFP4 量化命令
 
     用法:
-        python -m apt_model quantize-mxfp4 --model-path ./my_model
+        python -m apt quantize-mxfp4 --model-path ./my_model
     """
     print("🔬 APT MXFP4 Quantization")
     print("=" * 60)
@@ -3168,7 +3168,7 @@ def run_train_rlhf_command(args):
     RLHF (Reinforcement Learning from Human Feedback) 训练命令
 
     用法:
-        python -m apt_model train-rlhf --model-path ./my_model
+        python -m apt train-rlhf --model-path ./my_model
     """
     print("🎯 APT RLHF Training")
     print("=" * 60)
@@ -3224,7 +3224,7 @@ def run_train_dpo_command(args):
     DPO (Direct Preference Optimization) 训练命令
 
     用法:
-        python -m apt_model train-dpo --model-path ./my_model
+        python -m apt train-dpo --model-path ./my_model
     """
     print("✨ APT DPO Training")
     print("=" * 60)
@@ -3279,7 +3279,7 @@ def run_train_grpo_command(args):
     GRPO (Group Relative Policy Optimization) 训练命令
 
     用法:
-        python -m apt_model train-grpo --model-path ./my_model
+        python -m apt train-grpo --model-path ./my_model
     """
     print("🚀 APT GRPO Training")
     print("=" * 60)
@@ -3339,7 +3339,7 @@ def run_train_reward_model_command(args):
     奖励模型训练命令
 
     用法:
-        python -m apt_model train-reward-model --model-path ./my_model
+        python -m apt train-reward-model --model-path ./my_model
     """
     print("🎁 APT Reward Model Training")
     print("=" * 60)
@@ -3393,7 +3393,7 @@ def run_train_deepspeed_command(args):
     DeepSpeed分布式训练命令
 
     用法:
-        python -m apt_model train-deepspeed --zero-stage 2 --num-gpus 4
+        python -m apt train-deepspeed --zero-stage 2 --num-gpus 4
     """
     print("🚀 APT DeepSpeed Training")
     print("=" * 60)
@@ -3446,7 +3446,7 @@ def run_train_azure_command(args):
     Azure ML云端训练命令
 
     用法:
-        python -m apt_model train-azure --subscription-id <ID> --workspace <WS>
+        python -m apt train-azure --subscription-id <ID> --workspace <WS>
     """
     print("☁️  APT Azure ML Training")
     print("=" * 60)
@@ -3505,7 +3505,7 @@ def run_train_huggingface_command(args):
     HuggingFace Trainer训练命令
 
     用法:
-        python -m apt_model train-huggingface --wandb --fp16
+        python -m apt train-huggingface --wandb --fp16
     """
     print("🤗 APT HuggingFace Trainer")
     print("=" * 60)

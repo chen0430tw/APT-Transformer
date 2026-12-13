@@ -29,7 +29,7 @@
 
 **用法**:
 ```bash
-python -m apt_model train-moe [选项]
+python -m apt train-moe [选项]
 ```
 
 **参数**:
@@ -42,13 +42,13 @@ python -m apt_model train-moe [选项]
 **示例**:
 ```bash
 # 基础 MoE 训练 (8 专家, Top-2)
-python -m apt_model train-moe
+python -m apt train-moe
 
 # 自定义配置 (16 专家, Top-4)
-python -m apt_model train-moe --num-experts 16 --top-k 4
+python -m apt train-moe --num-experts 16 --top-k 4
 
 # 结合 profile 使用
-python -m apt_model train-moe --profile pro --epochs 50
+python -m apt train-moe --profile pro --epochs 50
 ```
 
 **特性**:
@@ -72,16 +72,16 @@ python -m apt_model train-moe --profile pro --epochs 50
 
 **用法**:
 ```bash
-python -m apt_model blackwell-simulate
+python -m apt blackwell-simulate
 ```
 
 **示例**:
 ```bash
 # 启用 Virtual Blackwell 模拟
-python -m apt_model blackwell-simulate
+python -m apt blackwell-simulate
 
 # 使用别名
-python -m apt_model vblackwell
+python -m apt vblackwell
 ```
 
 **模拟特性**:
@@ -106,7 +106,7 @@ python -m apt_model vblackwell
 
 **用法**:
 ```bash
-python -m apt_model aim-memory --aim-operation <操作> [选项]
+python -m apt aim-memory --aim-operation <操作> [选项]
 ```
 
 **参数**:
@@ -119,13 +119,13 @@ python -m apt_model aim-memory --aim-operation <操作> [选项]
 **示例**:
 ```bash
 # 查看记忆状态
-python -m apt_model aim-memory --aim-operation status
+python -m apt aim-memory --aim-operation status
 
 # 清除记忆
-python -m apt_model aim-memory --aim-operation clear
+python -m apt aim-memory --aim-operation clear
 
 # 存储上下文
-python -m apt_model aim-memory --aim-operation store --context "重要上下文信息"
+python -m apt aim-memory --aim-operation store --context "重要上下文信息"
 ```
 
 **功能特性**:
@@ -149,7 +149,7 @@ python -m apt_model aim-memory --aim-operation store --context "重要上下文�
 
 **用法**:
 ```bash
-python -m apt_model npu-accelerate --npu-type <类型>
+python -m apt npu-accelerate --npu-type <类型>
 ```
 
 **参数**:
@@ -163,13 +163,13 @@ python -m apt_model npu-accelerate --npu-type <类型>
 **示例**:
 ```bash
 # 自动检测 NPU
-python -m apt_model npu-accelerate
+python -m apt npu-accelerate
 
 # 指定华为 Ascend
-python -m apt_model npu-accelerate --npu-type ascend
+python -m apt npu-accelerate --npu-type ascend
 
 # 使用别名 + 百度昆仑
-python -m apt_model npu --npu-type kunlun
+python -m apt npu --npu-type kunlun
 ```
 
 **支持的 NPU**:
@@ -195,7 +195,7 @@ python -m apt_model npu --npu-type kunlun
 
 **用法**:
 ```bash
-python -m apt_model rag-query --query <查询内容> [选项]
+python -m apt rag-query --query <查询内容> [选项]
 ```
 
 **参数**:
@@ -205,13 +205,13 @@ python -m apt_model rag-query --query <查询内容> [选项]
 **示例**:
 ```bash
 # 基础 RAG 查询
-python -m apt_model rag-query --query "什么是 APT Transformer?"
+python -m apt rag-query --query "什么是 APT Transformer?"
 
 # 使用知识图谱增强
-python -m apt_model rag-query --query "APT 的核心算法" --use-kg
+python -m apt rag-query --query "APT 的核心算法" --use-kg
 
 # 结合模块选择
-python -m apt_model rag-query --query "查询内容" --enable-modules "L0,L1,retrieval"
+python -m apt rag-query --query "查询内容" --enable-modules "L0,L1,retrieval"
 ```
 
 **RAG vs KG-RAG**:
@@ -238,7 +238,7 @@ python -m apt_model rag-query --query "查询内容" --enable-modules "L0,L1,ret
 
 **用法**:
 ```bash
-python -m apt_model quantize-mxfp4 [选项]
+python -m apt quantize-mxfp4 [选项]
 ```
 
 **参数**:
@@ -248,15 +248,15 @@ python -m apt_model quantize-mxfp4 [选项]
 **示例**:
 ```bash
 # 量化默认模型
-python -m apt_model quantize-mxfp4
+python -m apt quantize-mxfp4
 
 # 指定模型和输出路径
-python -m apt_model quantize-mxfp4 \
+python -m apt quantize-mxfp4 \
   --model-path my_model \
   --output-path my_model_quantized
 
 # 使用别名
-python -m apt_model mxfp4 --model-path apt_model
+python -m apt mxfp4 --model-path apt_model
 ```
 
 **MXFP4 特性**:
@@ -287,7 +287,7 @@ python -m apt_model mxfp4 --model-path apt_model
 
 ```bash
 # 使用 pro profile，启用优化模块，训练 16 专家 MoE
-python -m apt_model train-moe \
+python -m apt train-moe \
   --profile pro \
   --enable-modules "L0,L1,optimization" \
   --num-experts 16 \
@@ -299,10 +299,10 @@ python -m apt_model train-moe \
 
 ```bash
 # 先启用 NPU 加速
-python -m apt_model npu-accelerate --npu-type ascend
+python -m apt npu-accelerate --npu-type ascend
 
 # 然后使用 RAG 查询
-python -m apt_model rag-query \
+python -m apt rag-query \
   --query "你的问题" \
   --use-kg \
   --enable-modules "L0,retrieval"
@@ -312,31 +312,31 @@ python -m apt_model rag-query \
 
 ```bash
 # Step 1: 训练 MoE 模型
-python -m apt_model train-moe --profile pro --epochs 100
+python -m apt train-moe --profile pro --epochs 100
 
 # Step 2: 量化模型
-python -m apt_model quantize-mxfp4 \
+python -m apt quantize-mxfp4 \
   --model-path apt_model \
   --output-path apt_model_mxfp4
 
 # Step 3: 启用虚拟 Blackwell 测试
-python -m apt_model blackwell-simulate
+python -m apt blackwell-simulate
 
 # Step 4: 测试量化模型
-python -m apt_model evaluate --model-path apt_model_mxfp4
+python -m apt evaluate --model-path apt_model_mxfp4
 ```
 
 ### 示例 4: AIM Memory + 长对话
 
 ```bash
 # 清除旧记忆
-python -m apt_model aim-memory --aim-operation clear
+python -m apt aim-memory --aim-operation clear
 
 # 开始对话并自动记忆
-python -m apt_model chat --enable-modules "L0,memory"
+python -m apt chat --enable-modules "L0,memory"
 
 # 查看记忆状态
-python -m apt_model aim-memory --aim-operation status
+python -m apt aim-memory --aim-operation status
 ```
 
 ---
@@ -387,10 +387,10 @@ python -m apt_model aim-memory --aim-operation status
 **解决**:
 ```bash
 # 确保启用了相应的模块
-python -m apt_model list-modules
+python -m apt list-modules
 
 # 启用需要的插件类别
-python -m apt_model <命令> --enable-modules "hardware,memory,optimization"
+python -m apt <命令> --enable-modules "hardware,memory,optimization"
 ```
 
 ### 问题 2: NPU 不支持
@@ -400,10 +400,10 @@ python -m apt_model <命令> --enable-modules "hardware,memory,optimization"
 **解决**:
 ```bash
 # 使用 default 自动检测
-python -m apt_model npu-accelerate --npu-type default
+python -m apt npu-accelerate --npu-type default
 
 # 或检查可用的 NPU 类型
-python -m apt_model npu-accelerate --help
+python -m apt npu-accelerate --help
 ```
 
 ### 问题 3: 量化失败
@@ -416,7 +416,7 @@ python -m apt_model npu-accelerate --help
 ls -la apt_model/
 
 # 使用绝对路径
-python -m apt_model quantize-mxfp4 \
+python -m apt quantize-mxfp4 \
   --model-path /absolute/path/to/model
 ```
 

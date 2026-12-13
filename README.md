@@ -39,9 +39,9 @@ python quickstart.py --profile lite
 
 ```bash
 # 传统命令行风格
-python -m apt_model chat
-python -m apt_model train --epochs 20
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
+python -m apt chat
+python -m apt train --epochs 20
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
 ```
 
 **适合场景**：命令行脚本、CI/CD、熟悉传统 CLI 的用户
@@ -227,7 +227,7 @@ pip install -e .
 python -c "import torch; print(f'PyTorch: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}')"
 
 # 验证apt_model安装
-python -m apt_model --help
+python -m apt --help
 ```
 
 **期望输出：**
@@ -270,16 +270,16 @@ python quickstart.py --profile lite --epochs 20
 
 ```bash
 # 交互式对话
-python -m apt_model chat
+python -m apt chat
 
 # 训练模型
-python -m apt_model train --epochs 20 --batch-size 16
+python -m apt train --epochs 20 --batch-size 16
 
 # 启动 WebUI
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
 
 # 启动 API 服务
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 ```
 
 **优点**：传统命令行风格、脚本友好、熟悉的接口
@@ -368,7 +368,7 @@ finetuner.finetune(
 
 ```bash
 # ⚠️ Legacy toolchain - 仅兼容期使用
-python -m apt_model.webui.app \
+python -m apt.apps.webui.app \
   --checkpoint-dir ./checkpoints \
   --username admin \
   --password your_password \
@@ -385,7 +385,7 @@ WebUI提供4个功能Tab：
 
 ```bash
 # ⚠️ Legacy toolchain - 仅兼容期使用
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
 
 # 使用API生成文本
 curl -X POST http://localhost:8000/api/generate \
@@ -698,19 +698,19 @@ ls profiles/
 # ⚠️ Legacy toolchain - 仅兼容期使用
 
 # 训练相关
-python -m apt_model train
-python -m apt_model train --epochs 20 --batch-size 8
+python -m apt train
+python -m apt train --epochs 20 --batch-size 8
 bash scripts/launch_distributed.sh --num-gpus 4
 
 # 服务相关
-python -m apt_model.webui.app --checkpoint-dir ./checkpoints
-python -m apt_model.api.server --checkpoint-dir ./checkpoints
-python -m apt_model chat
+python -m apt.apps.webui.app --checkpoint-dir ./checkpoints
+python -m apt.apps.api.server --checkpoint-dir ./checkpoints
+python -m apt chat
 
 # 工具命令
-python -m apt_model debug
-python -m apt_model config
-python -m apt_model --help
+python -m apt debug
+python -m apt config
+python -m apt --help
 ```
 
 </details>

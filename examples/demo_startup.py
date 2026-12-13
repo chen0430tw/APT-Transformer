@@ -11,7 +11,7 @@ def demo_webui_startup():
     print("🌐 WebUI 启动演示")
     print("=" * 80)
     print()
-    print("命令: python -m apt_model.webui.app --checkpoint-dir ./checkpoints --username admin --password secret")
+    print("命令: python -m apt.apps.webui.app --checkpoint-dir ./checkpoints --username admin --password secret")
     print()
 
     # 模拟启动输出
@@ -57,7 +57,7 @@ def demo_api_startup():
     print("🚀 API 启动演示")
     print("=" * 80)
     print()
-    print("命令: python -m apt_model.api.server --checkpoint-dir ./checkpoints")
+    print("命令: python -m apt.apps.api.server --checkpoint-dir ./checkpoints")
     print()
 
     # 模拟启动输出
@@ -139,8 +139,8 @@ def main():
     print("╚" + "═" * 78 + "╝")
     print()
     print("💡 提示:")
-    print("  - WebUI启动: python -m apt_model.webui.app --help")
-    print("  - API启动:   python -m apt_model.api.server --help")
+    print("  - WebUI启动: python -m apt.apps.webui.app --help")
+    print("  - API启动:   python -m apt.apps.api.server --help")
     print("  - 详细文档: examples/STARTUP_EXAMPLES.md")
     print()
 
