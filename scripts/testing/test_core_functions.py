@@ -207,14 +207,14 @@ def test_evaluation():
 
         # 检查评估插件
         try:
-            from apt.apps.plugins.evaluation.model_evaluator_plugin import ModelEvaluator
+            from apt.apps.evaluation.model_evaluator import ModelEvaluator
             safe_print("✓ ModelEvaluator 插件导入成功")
         except Exception as e:
             safe_print(f"⚠️  ModelEvaluator 插件导入警告: {str(e)[:100]}")
 
         # 检查模型对比插件
         try:
-            from apt.apps.plugins.evaluation.model_comparison_plugin import ModelComparison
+            from apt.apps.evaluation.comparison import ModelComparison
             safe_print("✓ ModelComparison 插件导入成功")
         except Exception as e:
             safe_print(f"⚠️  ModelComparison 插件导入警告: {str(e)[:100]}")

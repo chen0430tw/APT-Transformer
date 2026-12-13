@@ -41,8 +41,8 @@ def check_datasets():
         for m in missing:
             print(f"   - {m}")
         print("\n请先生成数据集:")
-        print("   python3 tools/generate_hlbd_full_v2.py")
-        print("   python3 tools/generate_hlbd_hardcore_v2.py")
+        print("   python3 tools/data_generation/generate_hlbd_full_v2.py")
+        print("   python3 tools/data_generation/generate_hlbd_hardcore_v2.py")
         return False
 
     return True

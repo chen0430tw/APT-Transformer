@@ -417,7 +417,7 @@ python tools/visualize_training.py --log-dir hlbd_playground --mode realtime
 python tools/visualize_training.py --log-dir hlbd_playground --mode offline
 
 # 多训练监控
-python tools/monitor_all_trainings.py
+python tools/visualization/monitor_all_trainings.py
 ```
 
 ### Q5: DeepSpeed OOM怎么办？
@@ -442,7 +442,7 @@ deepspeed train_deepspeed.py --train-batch-size 32
 
 - [HLBD数据集生成](generate_hlbd_hardcore.py)
 - [模型验证指南](verify_hlbd_model.py)
-- [可视化使用指南](VISUALIZATION_GUIDE.md)
+- [可视化使用指南](product/VISUALIZATION_GUIDE.md)
 - [训练恢复指南](training_resume_guide.py)
 - [问题诊断工具](diagnose_issues.py)
 
@@ -473,11 +473,11 @@ python tools/visualize_training.py --log-dir hlbd_playground --mode offline
 python training/train.py --backend deepspeed --num-gpus 4 --zero-stage 2 --epochs 100
 
 # 2. 实时监控
-python tools/monitor_all_trainings.py &
+python tools/visualization/monitor_all_trainings.py &
 
 # 3. 验证和诊断
 python tools/verify_hlbd_model.py --model deepspeed_output/checkpoint_epoch_100
-python tools/diagnose_issues.py
+python tools/diagnostics/diagnose_issues.py
 ```
 
 ### 云端流程

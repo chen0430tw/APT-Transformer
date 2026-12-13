@@ -27,7 +27,7 @@
 
 ### 2. 生成器脚本
 
-✓ **文件**: `tools/generate_hlbd_hardcore_v2.py` (688行代码)
+✓ **文件**: `tools/data_generation/generate_hlbd_hardcore_v2.py` (688行代码)
 
 **核心功能**:
 - 智能去重系统

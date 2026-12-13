@@ -162,10 +162,10 @@ python3 tools/visualize_experiment.py hlbd_modular/experiment_report.json
 
 ```bash
 # 生成HLBD Full V2
-python3 tools/generate_hlbd_full_v2.py
+python3 tools/data_generation/generate_hlbd_full_v2.py
 
 # 生成HLBD Hardcore V2
-python3 tools/generate_hlbd_hardcore_v2.py
+python3 tools/data_generation/generate_hlbd_hardcore_v2.py
 ```
 
 ### Q: GPU内存不足？

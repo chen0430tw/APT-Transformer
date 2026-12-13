@@ -14,7 +14,7 @@ from .logging import (
     ColoredFormatter,
 )
 
-from .errors import (
+from apt.core.infrastructure.errors import (
     ErrorHandler,
     memory_cleanup,
     safe_execute,

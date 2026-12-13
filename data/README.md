@@ -127,5 +127,5 @@ All datasets use JSON format with the following structure:
 Use the dataset generation tool:
 
 ```bash
-python tools/generate_hlbd_hardcore.py
+python tools/data_generation/generate_hlbd_hardcore.py
 ```

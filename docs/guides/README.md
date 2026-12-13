@@ -53,9 +53,9 @@
   - Graph Brain动态建模
 
 - **[GraphRAG模块文档](../apt_model/core/graph_rag/)**
-  - [快速开始](../../apt/core/graph_rag/START_HERE.md)
-  - [项目结构](../../apt/core/graph_rag/PROJECT_STRUCTURE.md)
-  - [集成指南](../../apt/core/graph_rag/INTEGRATION.md)
+  - [快速开始](../../apt/memory/graph_rag/START_HERE.md)
+  - [项目结构](../../apt/memory/graph_rag/PROJECT_STRUCTURE.md)
+  - [集成指南](../../apt/memory/graph_rag/INTEGRATION.md)
   - [完整文档](../../README.md)
 
 ### 🎯 微调与优化
@@ -197,7 +197,7 @@
 #### 🔴 高级 (深度定制)
 1. [RL与预训练完整指南](../product/RL_PRETRAINING_GUIDE.md)
 2. [视觉蒸馏指南](../product/VISUAL_DISTILLATION_GUIDE.md)
-3. [GraphRAG集成指南](../../apt/core/graph_rag/INTEGRATION.md)
+3. [GraphRAG集成指南](../../apt/memory/graph_rag/INTEGRATION.md)
 4. [插件系统完整指南](../product/PLUGIN_SYSTEM_GUIDE.md)
 5. [DBC-DAC优化完整指南](../kernel/DBC_DAC_OPTIMIZATION_GUIDE.md)
 6. [GPT模型完整指南](../product/GPT_MODELS_GUIDE.md)
@@ -223,7 +223,7 @@
 
 ### 我想构建知识图谱系统
 1. 阅读 [知识图谱指南](../memory/KNOWLEDGE_GRAPH_GUIDE.md)
-2. 参考 [GraphRAG快速开始](../../apt/core/graph_rag/START_HERE.md)
+2. 参考 [GraphRAG快速开始](../../apt/memory/graph_rag/START_HERE.md)
 3. 运行 [GraphRAG示例](../../examples/graph_rag_examples/basic_usage.py)
 
 ### 我想监控训练过程

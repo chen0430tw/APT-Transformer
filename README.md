@@ -592,7 +592,7 @@ APT-Transformer/
 
 #### 知识图谱与RAG
 - **[知识图谱使用指南](docs/memory/KNOWLEDGE_GRAPH_GUIDE.md)** - GraphRAG集成和使用
-- **[GraphRAG模块文档](apt/core/graph_rag)** - Hodge-Laplacian光谱分析、Graph Brain
+- **[GraphRAG模块文档](apt/memory/graph_rag)** - Hodge-Laplacian光谱分析、Graph Brain
 
 #### 训练优化
 - **[Optuna超参数优化](docs/product/OPTUNA_GUIDE.md)** - 自动超参数搜索

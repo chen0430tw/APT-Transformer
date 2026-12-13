@@ -461,8 +461,8 @@ random.shuffle(all_samples)
 ls -lh data/HLBD_*.json
 
 # 重新生成数据集
-python3 tools/generate_hlbd_full_v2.py
-python3 tools/generate_hlbd_hardcore_v2.py
+python3 tools/data_generation/generate_hlbd_full_v2.py
+python3 tools/data_generation/generate_hlbd_hardcore_v2.py
 ```
 
 ### 问题2: GPU内存不足

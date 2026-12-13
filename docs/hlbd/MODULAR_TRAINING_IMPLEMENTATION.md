@@ -619,7 +619,7 @@ data/
 - **训练脚本**: `examples/training_scripts/training/train_hlbd_playground.py`
 - **启动器**: `launch_hlbd_modular_training.py`
 - **数据集**: `data/HLBD_Full_V2.json`, `data/HLBD_Hardcore_Full_V2.json`
-- **生成器**: `tools/generate_hlbd_full_v2.py`, `tools/generate_hlbd_hardcore_v2.py`
+- **生成器**: `tools/data_generation/generate_hlbd_full_v2.py`, `tools/data_generation/generate_hlbd_hardcore_v2.py`
 
 ## 🎉 总结
 

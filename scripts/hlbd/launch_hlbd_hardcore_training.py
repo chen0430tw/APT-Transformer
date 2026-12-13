@@ -54,7 +54,7 @@ def check_dataset():
     if not dataset_path.exists():
         print(f"❌ Dataset not found: {dataset_path}")
         print("\n生成数据集:")
-        print("  python tools/generate_hlbd_hardcore_v2.py")
+        print("  python tools/data_generation/generate_hlbd_hardcore_v2.py")
         return False
 
     size_mb = dataset_path.stat().st_size / 1024 / 1024

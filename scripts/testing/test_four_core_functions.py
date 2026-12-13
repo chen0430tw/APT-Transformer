@@ -156,8 +156,8 @@ def test_evaluation():
     checks = [
         ("命令注册", None, None),
         ("GenerationEvaluator", "apt.apps.generation.evaluator", "GenerationEvaluator"),
-        ("ModelEvaluator插件", "apt.apps.plugins.evaluation.model_evaluator_plugin", "ModelEvaluator"),
-        ("ModelComparison插件", "apt.apps.plugins.evaluation.model_comparison_plugin", "ModelComparison"),
+        ("ModelEvaluator插件", "apt.apps.evaluation.model_evaluator", "ModelEvaluator"),
+        ("ModelComparison插件", "apt.apps.evaluation.comparison", "ModelComparison"),
     ]
 
     # 特殊处理命令注册检查

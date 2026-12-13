@@ -203,7 +203,7 @@ config = MCPConfig(
 ### 4. 与 GraphRAG 集成
 
 ```python
-from apt_model.core.graph_rag.graph_rag_manager import GraphRAGManager
+from apt.memory.graph_rag.graph_rag_manager import GraphRAGManager
 
 # 创建 GraphRAG
 graph_rag = GraphRAGManager(

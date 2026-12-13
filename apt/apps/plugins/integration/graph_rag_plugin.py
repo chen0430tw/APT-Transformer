@@ -21,7 +21,7 @@ from typing import Dict, List, Any, Optional
 import logging
 
 # 导入GraphRAG核心
-from apt.core.graph_rag import (
+from apt.memory.graph_rag import (
     GraphRAGManager,
     GeneralizedGraph,
     HodgeLaplacian,

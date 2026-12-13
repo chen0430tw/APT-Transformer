@@ -524,7 +524,7 @@ def main():
         print("  4. Reflection feedback improves reasoning quality")
         print("  5. ~30-60% compute overhead for significant reasoning gains")
         print("\nNext Steps:")
-        print("  - See docs/CLAUDE4_MODEL_GUIDE.md for detailed usage")
+        print("  - See docs/product/CLAUDE4_MODEL_GUIDE.md for detailed usage")
         print("  - Train on your task with reflection monitoring")
         print("  - Tune reflection layers for optimal performance")
         print("=" * 70)

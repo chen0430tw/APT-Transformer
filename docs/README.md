@@ -107,7 +107,6 @@
 
 - [测试基础设施](TESTING_INFRASTRUCTURE.md) - 测试框架和工具
 - [CLI 增强功能](CLI_ENHANCEMENTS.md) - 命令行增强
-- [高级 CLI 命令](ADVANCED_CLI_COMMANDS.md) - 高级命令使用
 
 ### 📊 HLBD 数据集
 

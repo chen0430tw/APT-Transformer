@@ -54,7 +54,7 @@ echo ""
 # 检查数据集
 if [ ! -f "data/HLBD_Hardcore_Full_V2.json" ]; then
     echo "❌ Dataset not found: data/HLBD_Hardcore_Full_V2.json"
-    echo "   Please run: python tools/generate_hlbd_hardcore_v2.py"
+    echo "   Please run: python tools/data_generation/generate_hlbd_hardcore_v2.py"
     exit 1
 fi
 

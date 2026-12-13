@@ -312,7 +312,7 @@ python -m apt evaluate --model-path apt_model
 
 - **完整文档**: [README.md](./README.md)
 - **微调指南**: [FINE_TUNING_GUIDE.md](./FINE_TUNING_GUIDE.md)
-- **Optuna优化**: [OPTUNA_GUIDE.md](./OPTUNA_GUIDE.md)
+- **Optuna优化**: [OPTUNA_GUIDE.md](product/OPTUNA_GUIDE.md)
 - **问题反馈**: 在GitHub仓库创建Issue
 
 ---

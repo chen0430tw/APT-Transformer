@@ -148,26 +148,6 @@
 
 ---
 
-### 10. RL Plugins (4) ✨ NEW - Tier 2
-**Location**: `apt/apps/plugins/rl/`
-**Description**: 强化学习插件 - 可选的对齐训练方法
-
-| Plugin | Description | Status |
-|--------|-------------|--------|
-| `rlhf_trainer_plugin.py` | RLHF训练 - 基于人类反馈的强化学习 | ✅ Active |
-| `dpo_trainer_plugin.py` | DPO训练 - 直接偏好优化 | ✅ Active |
-| `grpo_trainer_plugin.py` | GRPO训练 - 组相对策略优化 | ✅ Active |
-| `reward_model_plugin.py` | 奖励模型 - RLHF训练工具 | ✅ Active |
-
-**Features**:
-- Multiple alignment training methods (RLHF, DPO, GRPO)
-- Reward model for scoring responses
-- Value head for response evaluation
-- Preference-based training
-- Compatible with transformers and trl libraries
-
----
-
 ### 11. Protocol Plugins (1) ✨ NEW - Tier 2
 **Location**: `apt/apps/plugins/protocol/`
 **Description**: 协议集成插件 - 外部协议支持
@@ -214,7 +194,7 @@
 ### Loading Plugins
 
 ```python
-from apt.apps.plugin_system.manager import PluginManager
+from apt.plugins.manager import PluginManager
 
 # Initialize plugin manager
 pm = PluginManager()
@@ -297,7 +277,6 @@ All Tier 2 plugins have been successfully converted:
 | Plugin | Description | Status |
 |--------|-------------|--------|
 | `virtual_blackwell_plugin.py` | 虚拟Blackwell - GPU特性模拟 | ✅ Active |
-| `npu_backend_plugin.py` | NPU后端 - Neural Processing Unit加速 | ✅ Active |
 | `cloud_npu_adapter_plugin.py` | 云NPU适配器 - 云环境NPU支持 | ✅ Active |
 
 **Features**:
@@ -394,7 +373,7 @@ The following modules were **intentionally not converted** to plugins:
 ### 1. Plugin Structure
 
 ```python
-from apt.apps.plugin_system.base import PluginBase
+from apt.plugins.base import PluginBase
 
 class MyPlugin(PluginBase):
     def __init__(self, config=None):

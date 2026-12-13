@@ -62,5 +62,5 @@ echo "💡 你可以将 test_logs/ 目录中的文件发送给开发者进行修
 echo ""
 echo "🔗 相关文档:"
 echo "   - docs/TRAINING_BACKENDS.md: 训练后端使用指南"
-echo "   - docs/VISUALIZATION_GUIDE.md: 可视化使用指南"
+echo "   - docs/product/VISUALIZATION_GUIDE.md: 可视化使用指南"
 echo ""

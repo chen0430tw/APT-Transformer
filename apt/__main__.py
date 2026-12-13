@@ -70,24 +70,8 @@ def show_help():
   detect-capabilities Auto-detect model capabilities (MoE, RAG, RLHF)
   detect-framework   Detect model framework (HuggingFace, etc.)
 
-⚡ ADVANCED TECHNICAL FEATURES - 🆕 NEW in 2.0:
-  train-moe          MoE (Mixture of Experts) training
-  blackwell-simulate Virtual Blackwell GPU simulation (vblackwell)
-  aim-memory         AIM (Advanced In-context Memory) management
-  npu-accelerate     NPU backend acceleration (npu)
-  rag-query          RAG/KG-RAG retrieval queries
-  quantize-mxfp4     MXFP4 4-bit quantization (mxfp4)
-
-🤖 RL TRAINING (Alignment) - 🆕 NEW in 2.0:
-  train-rlhf         RLHF - Reinforcement Learning from Human Feedback
-  train-dpo          DPO - Direct Preference Optimization
-  train-grpo         GRPO - Group Relative Policy Optimization
-  train-reward-model Reward Model - For RLHF training
-
-🏗️ TRAINING BACKENDS - 🆕 NEW in 2.0:
-  train-deepspeed    DeepSpeed - Multi-GPU distributed training (ZeRO 1/2/3)
-  train-azure        Azure ML - Cloud training with MLflow tracking
-  train-huggingface  HuggingFace Trainer - W&B, Hub, best practices
+⚡ ADVANCED:
+  blackwell-simulate Check FP8 (Virtual Blackwell) support on this GPU (vblackwell)
 
 📋 PROFILE SYSTEM - 🆕 NEW in 2.0:
   --profile PROFILE  Use profile config (lite/standard/pro/full)
@@ -138,24 +122,8 @@ def show_help():
     python -m apt detect-capabilities --src ./my_model
     python -m apt apx-info --apx model.apx
 
-  Advanced Technical Features (🆕 NEW):
-    python -m apt train-moe --num-experts 8 --top-k 2
-    python -m apt blackwell-simulate --num-gpus 100000
-    python -m apt aim-memory --checkpoint ./model --context-size 128k
-    python -m apt npu-accelerate --backend ascend
-    python -m apt rag-query --query "What is transformers?" --kg-mode
-    python -m apt quantize-mxfp4 --model-path ./my_model
-
-  RL Training (Alignment) (🆕 NEW):
-    python -m apt train-rlhf --model-path ./my_model --ppo-epochs 4
-    python -m apt train-dpo --model-path ./my_model --beta 0.1
-    python -m apt train-grpo --model-path ./my_model --group-size 4
-    python -m apt train-reward-model --model-path ./my_model
-
-  Training Backends (🆕 NEW):
-    python -m apt train-deepspeed --zero-stage 2 --num-gpus 4
-    python -m apt train-azure --subscription-id <ID> --workspace <WS>
-    python -m apt train-huggingface --wandb --fp16
+  FP8 support check:
+    python -m apt blackwell-simulate
 
   Export:
     python -m apt export-ollama --model-path ./my_model
@@ -174,36 +142,13 @@ def show_help():
   2. APX Model Packaging - Portable model format
      python -m apt pack-apx --src ./model --out model.apx
 
-  3. Virtual Blackwell - GPU virtualization (100K+ GPUs)
-     python -m apt blackwell-simulate --num-gpus 100000
+  3. Virtual Blackwell - FP8 forward GEMM on sm89+ GPUs (H100/H200)
+     python -m apt blackwell-simulate
 
-  4. MoE (Mixture of Experts) - Multi-expert parallel computing
-     python -m apt train-moe --num-experts 8 --top-k 2
+  4. Auto-detection - Automatically detect model capabilities
+     python -m apt detect-capabilities --src ./model
 
-  5. MXFP4 Quantization - Microsoft-OpenAI 4-bit floating point
-     python -m apt quantize-mxfp4 --model-path ./my_model
-
-  6. AIM Memory - Advanced In-context Memory system
-     python -m apt aim-memory --context-size 128k
-
-  7. NPU Acceleration - Support for Ascend, Kunlun, MLU, TPU
-     python -m apt npu-accelerate --backend ascend
-
-  8. RAG/KG-RAG - Retrieval Augmented Generation with KG
-     python -m apt rag-query --query "..." --kg-mode
-
-  9. RL Training (Alignment) - RLHF, DPO, GRPO for model alignment
-     python -m apt train-rlhf --model-path ./model
-     python -m apt train-dpo --model-path ./model
-
-  10. Training Backends - DeepSpeed, Azure ML, HuggingFace integration
-      python -m apt train-deepspeed --zero-stage 2 --num-gpus 4
-      python -m apt train-azure --subscription-id <ID>
-
-  11. Auto-detection - Automatically detect model capabilities
-      python -m apt detect-capabilities --src ./model
-
-  12. Domain-Driven Architecture - Model/TrainOps/vGPU/APX separation
+  5. Domain-Driven Architecture - Model/TrainOps/vGPU/APX separation
       See: docs/ARCHITECTURE_2.0.md
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

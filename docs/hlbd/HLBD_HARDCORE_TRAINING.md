@@ -7,7 +7,7 @@
 - **总样本数**: 5042条（超过5000目标）
 - **数据文件**: `data/HLBD_Hardcore_Full_V2.json`
 - **文件大小**: ~450 KB
-- **生成器**: `tools/generate_hlbd_hardcore_v2.py`
+- **生成器**: `tools/data_generation/generate_hlbd_hardcore_v2.py`
 
 ### 数据集组成
 

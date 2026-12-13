@@ -572,10 +572,10 @@ python examples/training_scripts/training/train_apt_alignment.py \
 
 ## 相关文档
 
-- [RLHF完整指南](RL_PRETRAINING_GUIDE.md)
+- [RLHF完整指南](product/RL_PRETRAINING_GUIDE.md)
 - [GRPO详细说明](../examples/rl_examples/grpo_example.py)
 - [DPO使用示例](../examples/rl_examples/dpo_example.py)
-- [APT模型手册](APT_MODEL_HANDBOOK.md)
+- [APT模型手册](kernel/APT_MODEL_HANDBOOK.md)
 
 ---
 

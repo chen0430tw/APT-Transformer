@@ -27,10 +27,10 @@ This directory contains diagnostic, generation, and monitoring tools for APT-Tra
 
 ```bash
 # Check training backend code quality
-python tools/check_training_backends.py
+python tools/diagnostics/check_training_backends.py
 
 # Generate HLBD dataset
-python tools/generate_hlbd_hardcore.py
+python tools/data_generation/generate_hlbd_hardcore.py
 
 # Verify trained model
 python tools/verify_hlbd_model.py --model path/to/model.pt

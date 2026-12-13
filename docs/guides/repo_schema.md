@@ -170,7 +170,7 @@ from apt.model.architectures import APTLargeModel
 - **pipeline.py** - 数据流水线: ETL流程编排(Extract/Transform/Load)
 - **hlbd/** - HLBD系统: Hierarchical Language Bootstrap Data分层语言启蒙数据
 
-### apt/core/graph_rag/
+### apt/memory/graph_rag/
 - **graph_rag_manager.py** - GraphRAG管理器: 图检索增强生成的编排与调度
 - **generalized_graph.py** - 泛图结构: Hypergraph(超图)/Simplicial Complex(单纯复形)/Pan-graph元结构
 - **hodge_laplacian.py** - Hodge-Laplacian谱分析: 高阶拓扑信号处理(边流/面流/谱分解)

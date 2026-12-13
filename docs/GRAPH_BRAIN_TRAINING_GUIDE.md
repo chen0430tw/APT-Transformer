@@ -162,7 +162,7 @@ APT项目实现了完整的图脑(Graph Brain)系统，基于**非平衡态统�
 ##### 基础用法 - 构建和演化图脑
 
 ```python
-from apt_model.core.graph_rag import GeneralizedGraph, GraphBrainEngine
+from apt.memory.graph_rag import GeneralizedGraph, GraphBrainEngine
 
 # 1. 从知识三元组构建图
 triples = [
@@ -211,7 +211,7 @@ brain.print_state_report()
 ##### 高级用法 - RAG系统集成
 
 ```python
-from apt_model.core.graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 
 # 1. 从文档构建知识图谱
 documents = [
@@ -255,7 +255,7 @@ print(f"📖 增强上下文:\n{augmented_context}")
 ##### 泛图分析和拓扑查询
 
 ```python
-from apt_model.core.graph_rag import GeneralizedGraph
+from apt.memory.graph_rag import GeneralizedGraph
 
 # 1. 构建普通图 (P=1)
 edges = [("A", "B"), ("B", "C"), ("C", "A"), ("A", "D")]
@@ -329,7 +329,7 @@ print(f"   平均度数: {stats['avg_degree_by_dim']}")
 ##### Hodge拉普拉斯和谱分析
 
 ```python
-from apt_model.core.graph_rag import HodgeLaplacian
+from apt.memory.graph_rag import HodgeLaplacian
 
 # 1. 计算Hodge拉普拉斯算子
 hodge = HodgeLaplacian(kg)

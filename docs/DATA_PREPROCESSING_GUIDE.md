@@ -355,14 +355,14 @@ dataloader, processors = prepare_training_data(
 
 ### 实际实现
 
-**文件位置**: `legacy_plugins/batch2/plugin_7_data_processors.py`
+**文件位置**: `apt/apps/plugins/experimental/plugin_7_data_processors.py`
 
 高级数据处理插件，提供数据清洗、增强、平衡、质量检查等功能。
 
 ### 初始化插件
 
 ```python
-from legacy_plugins.batch2.plugin_7_data_processors import DataProcessorsPlugin
+from apt.apps.plugins.experimental.plugin_7_data_processors import DataProcessorsPlugin
 
 config = {
     'enable_cleaning': True,
@@ -1972,7 +1972,7 @@ from apt_model.training.data_loading import (
     TextDataset,
     prepare_dataloader
 )
-from legacy_plugins.batch2.plugin_7_data_processors import DataProcessorsPlugin
+from apt.apps.plugins.experimental.plugin_7_data_processors import DataProcessorsPlugin
 from transformers import AutoTokenizer
 from torch.utils.data import DataLoader
 
@@ -2185,7 +2185,7 @@ python data_cleaning.py
 
 - [GPT 训练指南](GPT_TRAINING_GUIDE.md) - 训练流程完整教程
 - [DeepSeek 训练指南](DEEPSEEK_TRAINING_GUIDE.md) - DeepSeek 架构训练
-- [APT Model Handbook](APT_MODEL_HANDBOOK.md) - APT 平台完整手册
+- [APT Model Handbook](kernel/APT_MODEL_HANDBOOK.md) - APT 平台完整手册
 
 ---
 
@@ -2205,7 +2205,7 @@ python data_cleaning.py
 - ✅ 文件加载函数 - 支持 .txt, .json, .csv, .jsonl
 - ✅ 批处理整理函数 - text_collate_fn, multimodal_collate_fn
 
-**数据处理插件** (`legacy_plugins/batch2/plugin_7_data_processors.py`):
+**数据处理插件** (`apt/apps/plugins/experimental/plugin_7_data_processors.py`):
 - ✅ 文本清洗与标准化
 - ✅ 数据增强 (基础方法: swap, delete, insert, synonym_replacement)
 - ✅ 数据平衡 (oversample, undersample)
