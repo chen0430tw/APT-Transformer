@@ -114,6 +114,10 @@ APT vs 对照组 (`eval_cmp_*.txt`, `leak*.txt`, 同数据同步数):
 APT 的自生成门控对整段序列取均值, 训练时能看到未来 token (泄漏), 生成时看不到, 所以生成时 CE 高约 0.3 ~ 0.4,
 top-1 有约 25% 的位置翻转。对照组参数只有 APT LM 路径的一半多, 却各项都更好。详见 `docs/APT_VS_TRANSFORMER_COMPARISON.md`。
 
+2026-12-11 起门控改为只看当前位置及之前 (`8c11471`)。本页所有检查点都是修复前训练的, 权重里没有 `causal_gate_flag`,
+加载时会提示并自动沿用旧算法, 输出与修复前逐位一致; 但在它们上面续训时泄漏仍在, 训练 loss 仍会偏低。
+要用修复后的门控, 需要从头训练。各阶段表里的训练 loss / teacher-forcing CE 都含泄漏收益, 生成类指标 (精确匹配) 不受影响。
+
 12-06 主线 (extra → think → sft → b430) 的完整结果表见 `docs/APT_TRAINING_STAGES.md` 第 3 节和 b430 节。
 
 ## 5. 怎么加载
