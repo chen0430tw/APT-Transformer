@@ -338,6 +338,8 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
     
     # 早停设置
     best_loss = float('inf')
+    saved_epoch = None  # 最近一次成功保存的轮次
+    save_error = None   # 最近一次保存失败的异常; 成功保存后清空
     patience = 5
     patience_counter = 0
 
@@ -545,21 +547,30 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
         if use_tensorboard:
             writer.add_scalar('Loss/epoch', avg_loss, epoch)
 
-        try:
-            if avg_loss < best_loss:
-                best_loss = avg_loss
+        if avg_loss < best_loss:
+            best_loss = avg_loss
+            patience_counter = 0
+            # 保存单独处理: 失败必须让用户知道, 不能和生成测试的错误一起吞掉
+            try:
                 save_model(model, tokenizer, path=save_path, config=config)
+                saved_epoch = epoch + 1
+                save_error = None
                 info_print(f"✓ 发现新的最佳模型，已保存到 {save_path}")
-                patience_counter = 0
-            else:
-                patience_counter += 1
-                if patience_counter >= patience:
-                    info_print(f"早停: {patience} 轮没有改善，停止训练")
-                    break
-
-            if should_stop_guard:
+            except Exception as e:
+                save_error = e
+                if logger:
+                    logger.error(f"第 {epoch + 1} 轮模型保存失败 ({save_path}): {e}")
+                info_print(f"✗ 第 {epoch + 1} 轮模型保存失败: {e}")
+        else:
+            patience_counter += 1
+            if patience_counter >= patience:
+                info_print(f"早停: {patience} 轮没有改善，停止训练")
                 break
 
+        if should_stop_guard:
+            break
+
+        try:
             _test_generation_after_epoch(model, tokenizer, logger, detected_language)
         except Exception as e:
             if logger:
@@ -584,7 +595,12 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
             info_print(f"  停止原因: {stats['stop_reason']}")
         info_print(f"{'='*80}\n")
 
-    info_print("✓ 训练完成！最终模型已保存。")
+    if save_error is not None:
+        kept = (f"磁盘上保留的是第 {saved_epoch} 轮的模型" if saved_epoch else "磁盘上没有可用的模型")
+        raise RuntimeError(f"训练结束, 但最佳模型保存失败 ({save_path}): {save_error}。{kept}")
+    if saved_epoch is None:
+        raise RuntimeError(f"训练结束, 但没有保存任何模型: 损失始终没有下降 (最佳损失 {best_loss})")
+    info_print(f"✓ 训练完成！最佳模型 (第 {saved_epoch} 轮) 已保存到 {save_path}")
 
     try:
         _compare_model_outputs(untrained_model, model, tokenizer, detected_language)

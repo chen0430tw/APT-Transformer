@@ -20,8 +20,16 @@ def save_model(model, tokenizer, path, config=None):
     """
     os.makedirs(path, exist_ok=True)
     
-    # 保存模型权重
-    torch.save(model.state_dict(), os.path.join(path, "model.pt"))
+    # 保存模型权重: 先写临时文件再改名, 写到一半失败 (如磁盘满) 时不会毁掉上一次存好的 model.pt
+    model_file = os.path.join(path, "model.pt")
+    tmp_file = model_file + ".tmp"
+    try:
+        torch.save(model.state_dict(), tmp_file)
+        os.replace(tmp_file, model_file)
+    except BaseException:
+        if os.path.exists(tmp_file):
+            os.remove(tmp_file)
+        raise
     
     # 保存分词器
     tokenizer_path = os.path.join(path, "tokenizer")
