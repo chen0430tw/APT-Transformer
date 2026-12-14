@@ -19,7 +19,7 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from apt.core.visualization import ModelVisualizer
+from apt.apps.plugins.visualization.model_visualization_plugin import ModelVisualizer
 
 
 class ModelEvaluator:
@@ -1104,6 +1104,7 @@ def evaluate_model(model_path: str,
         
         # 创建评估器
         evaluator = ModelEvaluator(logger=logger)
+        evaluator.visualizer.output_dir = output_dir  # 图表和报告写到 --output-dir, 不写进源码目录
         
         # 添加模型到评估器
         # 使用安全的生成函数

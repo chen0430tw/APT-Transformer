@@ -84,6 +84,8 @@ class DynamicTau(nn.Module):
 class VeinSubspaceShared(nn.Module):
     def __init__(self, d_model, rank):
         super().__init__()
+        self.d_model = int(d_model)  # 推理控制器 / StructuredReasoner 读这两个属性
+        self.rank = int(rank)
         self.U = nn.Parameter(torch.randn(d_model, rank) / math.sqrt(d_model))
         self.V = nn.Parameter(torch.randn(d_model, rank) / math.sqrt(d_model))
 

@@ -231,6 +231,10 @@ def train_reasoning_model(
     device = get_device()
     logger.info(f"[Reasoning Training] Using device: {device}")
 
+    # 基础模型冻结, 只训练推理控制器 (含 vein 子空间)
+    base_model = base_model.to(device)
+    base_model.requires_grad_(False)
+
     # Load dataset
     examples = load_reasoning_dataset(data_path)
     dataset = ReasoningDataset(examples, tokenizer)
@@ -258,7 +262,7 @@ def train_reasoning_model(
     )
 
     # Training loop
-    base_model.train()
+    base_model.eval()  # 冻结的基础模型不开 dropout
     reasoning_controller.train()
 
     training_info = {
@@ -300,11 +304,13 @@ def train_reasoning_model(
             else:
                 logits = base_model.get_output_embeddings()(h_reasoned)
 
-            # Compute loss
-            loss_fct = nn.CrossEntropyLoss()
+            # 语言模型损失: 位置 t 预测 t+1 (不错位就成了抄输入); 补齐位置不计损失
+            shift_logits = logits[:, :-1, :].contiguous()
+            shift_labels = labels[:, 1:].masked_fill(attention_mask[:, 1:] == 0, -100)
+            loss_fct = nn.CrossEntropyLoss(ignore_index=-100)
             loss = loss_fct(
-                logits.view(-1, logits.size(-1)),
-                labels.view(-1)
+                shift_logits.view(-1, shift_logits.size(-1)),
+                shift_labels.reshape(-1)
             )
 
             # Add auxiliary loss if available

@@ -7,6 +7,7 @@ APT模型中文分词器集成
 
 import os
 import logging
+import torch
 from typing import Optional, Dict, List, Any, Tuple
 
 from transformers import GPT2Tokenizer, PreTrainedTokenizer

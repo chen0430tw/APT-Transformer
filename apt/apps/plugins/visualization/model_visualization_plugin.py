@@ -31,7 +31,7 @@ class ModelVisualizer:
     图表输出路径会默认存放在项目的 [apt_model/report] 目录下，
     如使用 cache_manager 可进一步管理。
     """
-    def __init__(self, cache_manager=None, logger=None):
+    def __init__(self, cache_manager=None, logger=None, output_dir=None):
         """
         Initialize the visualization tool
         
@@ -41,6 +41,7 @@ class ModelVisualizer:
         """
         self.logger = logger
         self.cache_manager = cache_manager
+        self.output_dir = output_dir  # 没有 cache_manager 时图表/报告的输出目录; 为空则用 当前目录/report
 
         # 检查可视化依赖库
         self.has_matplotlib = self._check_matplotlib()
@@ -84,11 +85,9 @@ class ModelVisualizer:
 
     def _get_default_visualization_dir(self) -> str:
         """
-        返回默认的图表输出目录，即项目的 [apt_model/report] 目录
+        返回默认的图表输出目录: output_dir, 否则 当前目录/report (不往源码目录里写)
         """
-        # 当前文件位于 apt_model/utils，返回上一级目录（apt_model）
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        default_dir = os.path.join(base_dir, "report")
+        default_dir = self.output_dir or os.path.join(os.getcwd(), "report")
         os.makedirs(default_dir, exist_ok=True)
         return default_dir
 

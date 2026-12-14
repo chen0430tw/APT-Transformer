@@ -293,10 +293,79 @@ Examples:
     # ===============================
     #  Debug command arguments
     # ===============================
-    debug_group = parser.add_argument_group('Debug Command Options')
-    debug_group.add_argument('--type', dest='debug_type', type=str,
-                            choices=['io', 'model', 'data', 'tokenizer', 'all'],
-                            help='Type of debug check to run (default: all)')
+    # --type 被多个命令共用, 各命令自己校验取值
+    parser.add_argument('--type', type=str, default=None,
+                        help='debug: io|model|data|tokenizer|all; list: models|data|checkpoints|all; '
+                             'prune: checkpoints|cache|old|all')
+
+    # ===============================
+    #  模型/文件管理命令参数 (info, size, test, list, prune, backup, compare, process-data)
+    # ===============================
+    manage_group = parser.add_argument_group('Model & File Management Options')
+    manage_group.add_argument('--model', type=str, default=None,
+                              help='Model directory or file (info, size, test, backup, upload, export-ollama)')
+    manage_group.add_argument('--models', type=str, nargs='+', default=None,
+                              help='Models to compare as name:path, e.g. big:./m small:./st (compare)')
+    manage_group.add_argument('--data', type=str, default=None, help='Data file (info, size)')
+    manage_group.add_argument('--dir', type=str, default=None,
+                              help='Directory to scan (list, size, prune, backup; default: current directory)')
+    manage_group.add_argument('--input', type=str, default=None, help='Input file (process-data)')
+    manage_group.add_argument('--output', type=str, default=None,
+                              help='Output path (process-data, backup, export-ollama)')
+    manage_group.add_argument('--prompt', type=str, default=None, help='Single test prompt (test)')
+    manage_group.add_argument('--prompts', type=str, nargs='+', default=None, help='Prompts to compare with (compare)')
+    manage_group.add_argument('--test-file', type=str, default=None, help='File with one prompt per line (test)')
+    manage_group.add_argument('--num-samples', type=int, default=10, help='Number of prompts to compare (compare)')
+    manage_group.add_argument('--detailed', action='store_true', help='Show per-layer details (size)')
+    manage_group.add_argument('--keep', type=int, default=3, help='Checkpoints to keep (prune, default: 3)')
+    manage_group.add_argument('--days', type=int, default=30, help='Age threshold in days (prune, default: 30)')
+    manage_group.add_argument('--execute', action='store_true',
+                              help='prune: actually delete files (default is preview only)')
+    manage_group.add_argument('--no-compress', dest='compress', action='store_false',
+                              help='backup: copy instead of creating an archive')
+    manage_group.add_argument('--exclude-checkpoints', action='store_true', help='backup: skip checkpoint files')
+    manage_group.add_argument('--lowercase', action='store_true', help='process-data: lowercase text')
+    manage_group.add_argument('--remove-accents', action='store_true', help='process-data: strip accents')
+    manage_group.add_argument('--no-clean', dest='clean', action='store_false', help='process-data: skip cleaning')
+
+    # ===============================
+    #  发布命令参数 (upload, export-ollama)
+    # ===============================
+    publish_group = parser.add_argument_group('Upload & Export Options')
+    publish_group.add_argument('--repo', type=str, default=None, help='Target repo id (upload)')
+    publish_group.add_argument('--platform', type=str, default='huggingface',
+                               choices=['huggingface', 'modelscope'], help='Upload platform (default: huggingface)')
+    publish_group.add_argument('--private', action='store_true', help='Create a private repo (upload)')
+    publish_group.add_argument('--message', type=str, default='Upload model via APT CLI', help='Commit message (upload)')
+    publish_group.add_argument('--model-name', type=str, default='apt-model', help='Ollama model name (export-ollama)')
+    publish_group.add_argument('--quantization', type=str, default='Q4_K_M', help='Ollama quantization (default: Q4_K_M)')
+    publish_group.add_argument('--context-length', type=int, default=2048, help='Ollama context length (default: 2048)')
+    publish_group.add_argument('--register', action='store_true', help='export-ollama: register with local Ollama')
+
+    # ===============================
+    #  HuggingFace / 推理 / 蒸馏训练参数
+    # ===============================
+    hf_group = parser.add_argument_group('HF, Reasoning & Distillation Training Options')
+    hf_group.add_argument('--base-model', type=str, default='gpt2',
+                          help='HuggingFace model id or local path (train-hf, train-reasoning; default: gpt2)')
+    hf_group.add_argument('--test-split', type=float, default=0.1, help='train-hf validation split (default: 0.1)')
+    hf_group.add_argument('--eval-batch-size', type=int, default=8, help='train-hf eval batch size')
+    hf_group.add_argument('--weight-decay', type=float, default=0.01, help='train-hf weight decay')
+    hf_group.add_argument('--warmup-steps', type=int, default=0, help='train-hf warmup steps')
+    hf_group.add_argument('--logging-steps', type=int, default=10, help='train-hf logging interval')
+    hf_group.add_argument('--save-total-limit', type=int, default=2, help='train-hf checkpoints to keep')
+    hf_group.add_argument('--vein-rank', type=int, default=4, help='train-reasoning vein subspace rank')
+    hf_group.add_argument('--max-reasoning-steps', type=int, default=6, help='train-reasoning max reasoning steps')
+    hf_group.add_argument('--global-budget', type=float, default=0.15, help='train-reasoning global budget')
+    hf_group.add_argument('--no-budget', dest='use_budgeted', action='store_false',
+                          help='train-reasoning: disable budgeted reasoning')
+    hf_group.add_argument('--student-model', type=str, default=None,
+                          help='distill: student model directory (saved by apt train)')
+    hf_group.add_argument('--teacher-model', type=str, default=None,
+                          help='distill: local teacher model directory (saved by apt train)')
+    hf_group.add_argument('--distill-temperature', type=float, default=4.0, help='distill: softmax temperature')
+    hf_group.add_argument('--alpha', type=float, default=0.7, help='distill: weight of KD loss (default: 0.7)')
+    hf_group.add_argument('--beta', type=float, default=0.3, help='distill: weight of CE loss (default: 0.3)')
 
     return parser.parse_args()
 

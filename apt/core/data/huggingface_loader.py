@@ -481,3 +481,68 @@ if __name__ == "__main__":
     if texts:
         avg_length = sum(len(t.split()) for t in texts) / len(texts)
         print(f"Average sample length: {avg_length:.1f} words")
+
+# ============================================================================
+# apt train-hf 用: 加载 HF 因果语言模型 + 把文本文件切成训练块
+# ============================================================================
+
+def load_hf_model_and_tokenizer(model_name: str, task: str = "clm", device: Optional[str] = None):
+    """加载 HuggingFace 因果语言模型和分词器 (model_name 可以是 Hub id 或本地目录)。目前只支持 clm。"""
+    if task != "clm":
+        raise ValueError(f"train-hf 只实现了因果语言模型 (clm), 不支持 task={task}")
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    model = AutoModelForCausalLM.from_pretrained(model_name)
+    if device:
+        model = model.to(device)
+    return model, tokenizer
+
+
+class _TokenBlockDataset:
+    """固定长度 token 块, 每项 {"input_ids": [...]}; 标签由 DataCollatorForLanguageModeling(mlm=False) 生成"""
+
+    def __init__(self, blocks: List[List[int]]):
+        self.blocks = blocks
+
+    def __len__(self):
+        return len(self.blocks)
+
+    def __getitem__(self, idx):
+        return {"input_ids": self.blocks[idx]}
+
+
+def load_hf_dataset(data_path: str, tokenizer, task: str = "clm", max_length: int = 512,
+                    test_size: float = 0.1, seed: int = 42):
+    """
+    读取文本文件 (txt / json / jsonl, 与 apt train-custom 相同的读取方式),
+    每条文本末尾加 eos 后拼接, 切成 max_length 长的块, 再按 test_size 划出验证集。
+    返回 (train_dataset, eval_dataset 或 None)。
+    """
+    if task != "clm":
+        raise ValueError(f"train-hf 只实现了因果语言模型 (clm), 不支持 task={task}")
+    from apt.core.data.external_data import load_external_data
+    texts = load_external_data(data_path)
+    if not texts:
+        raise ValueError(f"数据文件里没有文本: {data_path}")
+
+    ids: List[int] = []
+    eos = tokenizer.eos_token_id
+    for t in texts:
+        ids.extend(tokenizer.encode(t, add_special_tokens=False))
+        if eos is not None:
+            ids.append(eos)
+    block = max(2, int(max_length))
+    if len(ids) < block:  # 数据比一个块还短: 整份当一个块
+        blocks = [ids]
+    else:
+        blocks = [ids[i:i + block] for i in range(0, len(ids) - block + 1, block)]
+
+    rng = random.Random(seed)
+    rng.shuffle(blocks)
+    n_eval = int(len(blocks) * test_size)
+    if test_size > 0 and n_eval == 0 and len(blocks) >= 10:
+        n_eval = 1
+    eval_blocks, train_blocks = blocks[:n_eval], blocks[n_eval:]
+    return _TokenBlockDataset(train_blocks), (_TokenBlockDataset(eval_blocks) if eval_blocks else None)

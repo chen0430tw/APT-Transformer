@@ -35,14 +35,45 @@ import logging
 # DEPRECATED: # DEPRECATED: # from apt.apt_model.utils.common import _initialize_common  # apt.apt_model.utils.common 已废弃  # apt.apt_model.utils.common 已废弃
 from apt.apps.cli.command_registry import register_command
 
-# 延迟导入 - 仅在实际使用命令时导入以避免依赖问题
-train_model = None
-train_with_external_data = None
-load_external_data = None
-chat_with_model = None
-evaluate_model = None
-ModelVisualizer = None
-TrainingTimeEstimator = None
+# 延迟导入 - 仅在实际使用命令时才导入真实实现, 避免启动 CLI 时就加载 torch / sklearn 等重依赖
+def load_external_data(*args, **kwargs):
+    from apt.core.data.external_data import load_external_data as _impl
+    return _impl(*args, **kwargs)
+
+
+def train_with_external_data(*args, **kwargs):
+    from apt.core.data.external_data import train_with_external_data as _impl
+    return _impl(*args, **kwargs)
+
+
+def chat_with_model(*args, **kwargs):
+    from apt.apps.interactive.chat import chat_with_model as _impl
+    return _impl(*args, **kwargs)
+
+
+def evaluate_model(*args, **kwargs):
+    from apt.apps.evaluation.model_evaluator import evaluate_model as _impl
+    return _impl(*args, **kwargs)
+
+
+def ModelVisualizer(*args, **kwargs):
+    from apt.apps.plugins.visualization.model_visualization_plugin import ModelVisualizer as _cls
+    return _cls(*args, **kwargs)
+
+
+def TrainingTimeEstimator(*args, **kwargs):
+    from apt.trainops.eval.time_estimator import TrainingTimeEstimator as _cls
+    return _cls(*args, **kwargs)
+
+
+def CacheManager(*args, **kwargs):
+    from apt.core.resources import CacheManager as _cls
+    return _cls(*args, **kwargs)
+
+
+def ResourceMonitor(*args, **kwargs):
+    from apt.core.resources import ResourceMonitor as _cls
+    return _cls(*args, **kwargs)
 
 
 # ============================================================================
@@ -180,30 +211,15 @@ def _get_tokenizer_with_detection(texts, args):
     """
     获取tokenizer并检测语言
 
-    使用新的codec系统（优先）或回退到旧系统
+    (codec 插件系统没有注册任何 codec, 直接使用分词器集成模块)
     """
-# DEPRECATED: # DEPRECATED:     from apt.apt_model.codecs import get_codec_for_language  # apt.apt_model.codecs 已废弃  # apt.apt_model.codecs 已废弃
-# DEPRECATED: # DEPRECATED:     from apt.apt_model.codecs.compat import CodecTokenizerWrapper  # apt.apt_model.codecs 已废弃  # apt.apt_model.codecs 已废弃
-    from apt.model.tokenization.chinese_tokenizer_integration import detect_language
+    from apt.model.tokenization.chinese_tokenizer_integration import detect_language, get_appropriate_tokenizer
 
-    # 自动检测语言
     detected_language = args.model_language or detect_language(texts)
-
-    # 尝试使用新的codec系统
-    try:
-        codec = get_codec_for_language(detected_language)
-        if codec:
-            tokenizer = CodecTokenizerWrapper(codec)
-            return tokenizer, detected_language
-    except Exception as e:
-        print(f"Codec系统失败，回退到旧分词器: {e}")
-
-    # 回退到旧系统
-    from apt.model.tokenization.chinese_tokenizer_integration import get_appropriate_tokenizer
     return get_appropriate_tokenizer(
         texts,
         tokenizer_type=args.tokenizer_type,
-        language=args.model_language
+        language=detected_language
     )
 
 
@@ -211,16 +227,27 @@ def _create_visualizations(args, model, logger):
     """创建模型可视化（如果请求）"""
     if args.create_plots and model:
         visualizer = ModelVisualizer(logger=logger)
-        history = {'loss': []}  # 实际应从训练过程获取
+        # 训练器每轮把平均损失写在 save_path/training_history.json
+        history_file = os.path.join(args.save_path, 'training_history.json')
+        if not os.path.isfile(history_file):
+            logger.warning(f"找不到训练历史 {history_file}, 不生成训练曲线")
+            return
+        import json
+        with open(history_file, encoding='utf-8') as f:
+            history = json.load(f)
 
-        if args.output_dir:
-            cache_manager = CacheManager(cache_dir=args.output_dir, logger=logger)
-            visualizer.cache_manager = cache_manager
-
-        visualizer.create_training_history_plot(
+        out_dir = args.output_dir or args.save_path
+        os.makedirs(out_dir, exist_ok=True)
+        out_path = os.path.join(out_dir, 'training_history.png')
+        result = visualizer.create_training_history_plot(
             history,
-            title=f"{os.path.basename(args.save_path)} Training History"
+            output_path=out_path,
+            title=f"{os.path.basename(os.path.normpath(args.save_path))} Training History"
         )
+        if result:
+            print(f"训练曲线已保存到: {result}")
+        else:
+            logger.warning("训练曲线生成失败 (需要 matplotlib)")
 
 
 # ============================================================================
@@ -759,29 +786,32 @@ def run_estimate_command(args):
     logger.info("Estimating training time...")
 
     try:
-        from apt.core.data.data_processor import get_training_texts
-        dataset_size = len(get_training_texts())
+        # 和 apt train / train-custom 用同样的数据、分词器和模型配置
+        from apt.trainops.engine.trainer import get_training_texts, default_train_config
+        from apt.model.tokenization.chinese_tokenizer_integration import get_appropriate_tokenizer
         if args.data_path:
-            try:
-                custom_data = load_external_data(args.data_path, max_samples=args.max_samples)
-                dataset_size = len(custom_data)
-            except Exception:
-                pass
-        try:
-            from apt.core.config.apt_config import APTConfig
-            model_config = APTConfig()
-        except ImportError:
-            model_config = None  # 使用默认配置
+            texts = load_external_data(args.data_path, max_samples=args.max_samples)
+        else:
+            texts = get_training_texts()
+        if not texts:
+            print("❌ 没有训练数据")
+            return 1
+        tokenizer, language = get_appropriate_tokenizer(
+            texts, tokenizer_type=args.tokenizer_type, language=args.model_language)
+        model_config = default_train_config(tokenizer.vocab_size, args.learning_rate)
 
         estimator = TrainingTimeEstimator(
             model_config=model_config,
-            dataset_size=dataset_size,
+            dataset_size=len(texts),
             batch_size=args.batch_size,
             epochs=args.epochs,
-            logger=logger
+            logger=logger,
+            texts=texts,
+            tokenizer=tokenizer,
+            device='cpu' if args.force_cpu else None,
         )
-        estimation = estimator.print_estimation()
-        return 0
+        result = estimator.print_estimation()
+        return 1 if 'error' in result else 0
     except Exception as e:
         return _handle_command_error("时间估算", e, logger)
 
@@ -944,8 +974,11 @@ def run_list_command(args):
     try:
         from datetime import datetime
 
-        resource_type = getattr(args, 'type', 'all')  # models, data, checkpoints, all
-        base_dir = getattr(args, 'dir', '.')
+        resource_type = (getattr(args, 'type', None) or 'all')  # models, data, checkpoints, all
+        if resource_type not in ('models', 'data', 'checkpoints', 'all'):
+            print(f"❌ 未知的 --type: {resource_type} (可选: models, data, checkpoints, all)")
+            return 1
+        base_dir = (getattr(args, 'dir', None) or '.')
 
         print("\n" + "="*70)
         print("📋 可用资源列表")
@@ -1071,11 +1104,14 @@ def run_prune_command(args):
         import shutil
         from datetime import datetime, timedelta
 
-        prune_type = getattr(args, 'type', 'checkpoints')  # checkpoints, cache, old, all
+        prune_type = (getattr(args, 'type', None) or 'checkpoints')  # checkpoints, cache, old, all
+        if prune_type not in ('checkpoints', 'cache', 'old', 'all'):
+            print(f"❌ 未知的 --type: {prune_type} (可选: checkpoints, cache, old, all)")
+            return 1
         keep_count = getattr(args, 'keep', 3)  # 保留最近的N个
         days_old = getattr(args, 'days', 30)  # 删除N天前的文件
-        dry_run = getattr(args, 'dry_run', False)  # 仅预览不删除
-        base_dir = getattr(args, 'dir', '.')
+        dry_run = not getattr(args, 'execute', False)  # 默认只预览, 加 --execute 才真删
+        base_dir = (getattr(args, 'dir', None) or '.')
 
         print("\n" + "="*70)
         print(f"🗑️  清理{'（预览模式）' if dry_run else ''}")
@@ -1223,7 +1259,7 @@ def run_prune_command(args):
         if dry_run:
             print(f"预览: 将删除 {deleted_count} 个文件/目录")
             print(f"将释放空间: {freed_space / 1024 / 1024:.2f} MB")
-            print("\n提示: 添加 --no-dry-run 执行实际删除")
+            print("\n提示: 添加 --execute 执行实际删除")
         else:
             print(f"✅ 已删除 {deleted_count} 个文件/目录")
             print(f"✅ 释放空间: {freed_space / 1024 / 1024:.2f} MB")
@@ -1297,11 +1333,9 @@ def run_size_command(args):
                 if config_path and os.path.exists(config_path):
                     print("\n📊 模型参数统计:")
 
-                    # 加载配置
-                    config = APTConfig.from_pretrained(model_path)
-
                     # 加载模型（只为了计算参数）
-                    model = APTModel.from_pretrained(model_path, config=config)
+                    from apt.trainops.checkpoints.checkpoint import load_model
+                    model, _, config = load_model(model_path, device='cpu')
 
                     # 计算参数量
                     total_params = sum(p.numel() for p in model.parameters())
@@ -1490,7 +1524,7 @@ def run_test_command(args):
         import torch
         import time
 
-        model_path = getattr(args, 'model', 'apt_model')
+        model_path = (getattr(args, 'model', None) or 'apt_model')
 
         if not os.path.exists(model_path):
             print(f"❌ 模型路径不存在: {model_path}")
@@ -1503,17 +1537,10 @@ def run_test_command(args):
 
         # 加载模型
         print("\n正在加载模型...")
-        from apt.model.architectures.apt_model import APTModel
-        from apt.core.config.apt_config import APTConfig
-        from apt.model.tokenization.chinese_tokenizer_integration import get_appropriate_tokenizer
+        from apt.trainops.checkpoints.checkpoint import load_model
 
-        # 加载配置
-        config = APTConfig.from_pretrained(model_path)
-        print(f"✓ 配置加载完成")
-
-        # 加载模型
-        model = APTModel.from_pretrained(model_path, config=config)
-        model = model.to(device)
+        # 加载模型和它保存时的分词器 (新建分词器的词表和模型对不上)
+        model, tokenizer, config = load_model(model_path, device=device)
         model.eval()
         print(f"✓ 模型加载完成 (设备: {device})")
 
@@ -1535,9 +1562,6 @@ def run_test_command(args):
                 "自然语言处理技术"
             ]
 
-        # 加载分词器
-        tokenizer, _ = get_appropriate_tokenizer(texts=test_prompts)
-
         print(f"\n测试提示词数量: {len(test_prompts)}")
         print("="*70)
 
@@ -1556,18 +1580,13 @@ def run_test_command(args):
             # 生成
             start_time = time.time()
             with torch.no_grad():
-                if hasattr(model, 'generate'):
-                    output_ids = model.generate(
-                        input_ids=input_ids,
-                        max_length=max_length,
-                        temperature=getattr(args, 'temperature', 0.7),
-                        top_p=getattr(args, 'top_p', 0.9),
-                        do_sample=True
-                    )
-                else:
-                    # 如果模型没有 generate 方法，使用前向传播
-                    outputs = model(input_ids, input_ids)
-                    output_ids = input_ids  # 简化处理
+                output_ids = model.generate(
+                    input_ids=input_ids,
+                    max_length=max_length,
+                    temperature=getattr(args, 'temperature', 0.7),
+                    top_p=getattr(args, 'top_p', 0.9),
+                    do_sample=True
+                )
 
             end_time = time.time()
             elapsed = end_time - start_time
@@ -1629,11 +1648,11 @@ def run_compare_command(args):
         from apt.apps.evaluation.comparison import ModelComparison
 
         # 创建比较器
-        output_dir = getattr(args, 'output_dir', './comparison_results')
+        output_dir = getattr(args, 'output_dir', None) or './comparison_results'
         comparator = ModelComparison(logger=logger, output_dir=output_dir)
 
         # 添加模型（格式：name:path）
-        models = getattr(args, 'models', [])
+        models = (getattr(args, 'models', None) or [])
         if not models:
             print("❌ 错误: 请使用 --models 参数指定要比较的模型")
             print("   示例: --models base:./model1 fine:./model2")
@@ -1683,9 +1702,9 @@ def run_train_hf_command(args):
     训练 HuggingFace 兼容的模型
 
     用法:
-        python -m apt train-hf --model gpt2 --data train.txt
-        python -m apt train-hf --model bert-base-chinese --data corpus.txt --task mlm
-        python -m apt train-hf --model t5-small --data seq2seq_data.json --task seq2seq
+        python -m apt train-hf --base-model gpt2 --data-path train.txt
+        python -m apt train-hf --base-model ./my_hf_model --data-path corpus.jsonl --epochs 3
+    (只支持因果语言模型)
 
     参数:
         args: 命令行参数
@@ -1699,12 +1718,12 @@ def run_train_hf_command(args):
 
     try:
         from apt.core.data.huggingface_loader import load_hf_model_and_tokenizer, load_hf_dataset
-        from transformers import TrainingArguments, Trainer
+        from transformers import TrainingArguments, Trainer, DataCollatorForLanguageModeling
         import torch
 
         # 获取模型名称
-        model_name = getattr(args, 'model', 'gpt2')
-        task_type = getattr(args, 'task', 'clm')  # clm, mlm, seq2seq
+        model_name = getattr(args, 'base_model', None) or 'gpt2'
+        task_type = 'clm'
 
         print("\n" + "="*70)
         print("🤗 HuggingFace 模型训练")
@@ -1732,7 +1751,7 @@ def run_train_hf_command(args):
             data_path=data_path,
             tokenizer=tokenizer,
             task=task_type,
-            max_length=getattr(args, 'max_length', 512),
+            max_length=min(512, getattr(tokenizer, 'model_max_length', 512)),  # --max-length 是生成长度, 不用于训练块
             test_size=getattr(args, 'test_split', 0.1)
         )
         print(f"✓ 训练样本: {len(train_dataset)}")
@@ -1748,15 +1767,17 @@ def run_train_hf_command(args):
             per_device_eval_batch_size=getattr(args, 'eval_batch_size', 8),
             learning_rate=getattr(args, 'learning_rate', 5e-5),
             weight_decay=getattr(args, 'weight_decay', 0.01),
-            warmup_steps=getattr(args, 'warmup_steps', 500),
-            logging_steps=getattr(args, 'logging_steps', 100),
-            save_steps=getattr(args, 'save_steps', 1000),
-            eval_steps=getattr(args, 'eval_steps', 500),
-            evaluation_strategy="steps" if eval_dataset else "no",
-            save_total_limit=getattr(args, 'save_total_limit', 3),
+            warmup_steps=getattr(args, 'warmup_steps', 0),
+            logging_steps=getattr(args, 'logging_steps', 10),
+            save_steps=getattr(args, 'save_steps', 500),
+            eval_steps=getattr(args, 'eval_steps', 100),
+            eval_strategy="steps" if eval_dataset else "no",
+            save_total_limit=getattr(args, 'save_total_limit', 2),
             load_best_model_at_end=True if eval_dataset else False,
             push_to_hub=False,
-            fp16=torch.cuda.is_available(),
+            report_to="none",
+            bf16=torch.cuda.is_available() and torch.cuda.is_bf16_supported(),
+            use_cpu=bool(getattr(args, 'force_cpu', False)),
         )
 
         print(f"\n训练配置:")
@@ -1771,7 +1792,7 @@ def run_train_hf_command(args):
             args=training_args,
             train_dataset=train_dataset,
             eval_dataset=eval_dataset,
-            tokenizer=tokenizer,
+            data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False),
         )
 
         print("\n" + "="*70)
@@ -1791,8 +1812,8 @@ def run_train_hf_command(args):
         print("="*70)
         print(f"\n模型已保存到: {output_dir}")
         print("\n使用以下命令加载模型:")
-        print(f"  from transformers import AutoModel, AutoTokenizer")
-        print(f"  model = AutoModel.from_pretrained('{output_dir}')")
+        print(f"  from transformers import AutoModelForCausalLM, AutoTokenizer")
+        print(f"  model = AutoModelForCausalLM.from_pretrained('{output_dir}')")
         print(f"  tokenizer = AutoTokenizer.from_pretrained('{output_dir}')")
 
         return 0
@@ -1805,14 +1826,15 @@ def run_train_hf_command(args):
 
 def run_distill_command(args):
     """
-    执行知识蒸馏训练
+    知识蒸馏: 用本地教师模型的输出分布训练学生模型 (logit 蒸馏)
 
     用法:
-        python -m apt distill --teacher-model gpt2 --student-model ./student --data train.txt
-        python -m apt distill --teacher-api openai --student-model ./student --temperature 4.0
+        python -m apt distill --teacher-model ./big_model --save-path ./student
+        python -m apt distill --teacher-model ./big_model --student-model ./small_model --data-path train.txt
 
-    参数:
-        args: 命令行参数
+    教师/学生都是 apt train 保存的模型目录, 必须使用同一个词表。
+    不给 --student-model 时新建一个同词表的小模型 (d_model 256, 2+2 层)。
+    (API 教师不支持: 聊天 API 不返回完整词表上的概率分布, 无法做 logit 蒸馏)
 
     返回:
         int: 退出码
@@ -1822,55 +1844,47 @@ def run_distill_command(args):
     _start_monitor(resource_monitor)
 
     try:
-        from apt.apps.plugins.distillation.visual_distillation_plugin import VisualDistillationPlugin
-        from apt.apps.plugins.distillation.teacher_api import TeacherAPIPlugin
-        from apt.trainops.engine.trainer import train_model
-        from apt.core.data.external_data import load_external_data
+        from apt.trainops.checkpoints.checkpoint import load_model
+        from apt.trainops.engine.distill import distill_model, small_student_config, _same_vocab
+        from apt.trainops.engine.trainer import get_training_texts
+        from apt.model.architectures.apt_model import APTLargeModel
 
-        # 配置蒸馏参数
-        distill_config = {
-            'temperature': getattr(args, 'temperature', 4.0),
-            'alpha': getattr(args, 'alpha', 0.7),  # KD loss权重
-            'beta': getattr(args, 'beta', 0.3),     # CE loss权重
-            'show_samples': True,
-            'sample_frequency': 50
-        }
-
-        # 检查是否使用API作为教师
-        teacher_api = getattr(args, 'teacher_api', None)
-        if teacher_api:
-            print(f"📡 使用 {teacher_api} API 作为教师模型")
-            teacher_plugin = TeacherAPIPlugin({
-                'provider': teacher_api,
-                'model': getattr(args, 'teacher_model_name', 'gpt-4'),
-                'temperature': distill_config['temperature']
-            })
-        else:
-            print("📚 使用本地模型作为教师")
-
-        # 创建蒸馏插件
-        distill_plugin = VisualDistillationPlugin(distill_config)
-
-        # 加载学生模型
-        student_path = getattr(args, 'student_model', None)
-        if not student_path:
-            print("❌ 错误: 请指定学生模型路径 --student-model")
+        teacher_path = getattr(args, 'teacher_model', None)
+        if not teacher_path:
+            print("❌ 错误: 请用 --teacher-model 指定教师模型目录")
+            return 1
+        texts = load_external_data(args.data_path, max_samples=args.max_samples) if args.data_path \
+            else get_training_texts()
+        if not texts:
+            print("❌ 错误: 没有训练数据")
             return 1
 
-        # 加载训练数据
-        data_path = getattr(args, 'data_path', 'train.txt')
-        train_texts = load_external_data(data_path)
+        print(f"📚 加载教师模型: {teacher_path}")
+        teacher, tokenizer, teacher_config = load_model(teacher_path, device=device)
 
-        print(f"\n🎓 开始知识蒸馏训练...")
-        print(f"   温度: {distill_config['temperature']}")
-        print(f"   Alpha (KD): {distill_config['alpha']}")
-        print(f"   Beta (CE): {distill_config['beta']}")
-        print(f"   训练样本: {len(train_texts)} 条\n")
+        student_path = getattr(args, 'student_model', None)
+        if student_path:
+            print(f"🎓 加载学生模型: {student_path}")
+            student, student_tok, student_config = load_model(student_path, device=device)
+            if not _same_vocab(tokenizer, student_tok, texts):
+                print("❌ 错误: 教师和学生的词表不一致, 无法做 logit 蒸馏")
+                return 1
+        else:
+            student_config = small_student_config(teacher_config, args.learning_rate)
+            student = APTLargeModel(student_config)
+            print("🎓 新建学生模型 (d_model=256, 2+2 层)")
+        n_t = sum(p.numel() for p in teacher.parameters()) / 1e6
+        n_s = sum(p.numel() for p in student.parameters()) / 1e6
+        print(f"   教师 {n_t:.1f}M 参数, 学生 {n_s:.1f}M 参数")
 
-        # TODO: 集成蒸馏到实际训练流程
-        # 这里需要修改 trainer.py 来支持蒸馏损失
-
-        print("✅ 知识蒸馏训练完成！")
+        _, info = distill_model(
+            student, teacher, tokenizer, texts,
+            save_path=args.save_path, student_config=student_config,
+            epochs=args.epochs, batch_size=args.batch_size, learning_rate=args.learning_rate,
+            temperature=args.distill_temperature, alpha=args.alpha, beta=args.beta,
+            device=device, logger=logger,
+        )
+        print(f"✅ 蒸馏完成: 最佳损失 {info['best_loss']:.4f} (第 {info['saved_epoch']} 轮), 学生模型在 {args.save_path}")
         return 0
 
     except Exception as e:
@@ -1901,9 +1915,8 @@ def run_train_reasoning_command(args):
         from apt.trainops.engine.train_reasoning import train_reasoning_model, load_reasoning_dataset
         from apt.model.architectures.gpt4o_model import VeinSubspaceShared
 
-        # Load base model (placeholder - should load actual model)
+        # 基础模型: HuggingFace 因果语言模型 (--base-model, Hub id 或本地目录), 只训练推理控制器
         logger.info("加载基础模型...")
-        # TODO: Load actual pre-trained base model
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         model_name = getattr(args, 'base_model', 'gpt2')
@@ -1981,7 +1994,7 @@ def run_process_data_command(args):
             print(f"ℹ️  未指定输出路径，使用: {output_path}")
 
         # 创建数据处理器
-        language = getattr(args, 'language', 'en')
+        language = getattr(args, 'model_language', None) or 'en'  # --language 是界面语言, 数据语言用 --model-language
         processor = DataProcessor(
             max_seq_length=getattr(args, 'max_length', 512),
             lower_case=getattr(args, 'lowercase', False),
@@ -2064,7 +2077,7 @@ def run_backup_command(args):
 
         source_model = getattr(args, 'model', None)
         source_dir = getattr(args, 'dir', None)
-        output_path = getattr(args, 'output', './backups')
+        output_path = (getattr(args, 'output', None) or './backups')
         compress = getattr(args, 'compress', True)  # 默认压缩
         exclude_checkpoints = getattr(args, 'exclude_checkpoints', False)
 
@@ -2350,7 +2363,7 @@ def run_export_ollama_command(args):
             return 1
 
         # 获取输出路径
-        output_path = getattr(args, 'output', './ollama_export')
+        output_path = (getattr(args, 'output', None) or './ollama_export')
 
         # 配置导出参数
         export_config = {
@@ -2597,7 +2610,10 @@ def run_debug_command(args):
     print("=" * 60)
     print()
 
-    debug_type = args.debug_type if hasattr(args, 'debug_type') and args.debug_type else 'all'
+    debug_type = getattr(args, 'type', None) or 'all'
+    if debug_type not in ('io', 'model', 'data', 'tokenizer', 'all'):
+        print(f"❌ 未知的 --type: {debug_type} (可选: io, model, data, tokenizer, all)")
+        return 1
 
     results = {}
 
@@ -2695,6 +2711,8 @@ def debug_model_architecture(args):
         config = APTConfig(
             vocab_size=1000,
             d_model=256,
+            d_ff=512,
+            num_heads=8,
             num_encoder_layers=2,
             num_decoder_layers=2
         )
@@ -2717,8 +2735,8 @@ def debug_model_architecture(args):
         tgt_ids = torch.randint(0, config.vocab_size, (batch_size, seq_len))
 
         with torch.no_grad():
-            outputs = model(src_ids, tgt_ids)
-            print(f"    ✓ 前向传播成功: {outputs.shape}")
+            outputs = model(src_tokens=src_ids, tgt_tokens=tgt_ids)
+            print(f"    ✓ 前向传播成功: {tuple(outputs.shape)}")
 
         print(f"  测试生成方法...")
         if hasattr(model, 'generate'):

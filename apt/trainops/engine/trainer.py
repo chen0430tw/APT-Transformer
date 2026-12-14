@@ -5,6 +5,7 @@
 """
 
 import os
+import json
 from apt.core.fake_torch import get_torch
 torch = get_torch()
 F = torch.nn.functional
@@ -204,6 +205,26 @@ def get_training_texts():
 # =============================================================================
 # 主训练函数
 # =============================================================================
+# apt train / train-custom 用的模型配置; 时间估算 (apt estimate) 也用它, 保证估的是同一个模型
+TRAIN_MAX_SEQ_LEN = 128
+
+def default_train_config(vocab_size, learning_rate=3e-5):
+    return APTConfig(
+        vocab_size=vocab_size,
+        d_model=768,
+        d_ff=2048,
+        num_heads=12,
+        num_encoder_layers=4,
+        num_decoder_layers=4,
+        max_seq_len=TRAIN_MAX_SEQ_LEN,
+        dropout=0.2,
+        epsilon=2.0,
+        alpha=0.001,
+        beta=0.001,
+        base_lr=learning_rate
+    )
+
+
 def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_model",
                 logger=None, resource_monitor=None, multimodal_config=None,
                 tokenizer_type=None, language=None, texts=None, tokenizer=None,
@@ -268,7 +289,7 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
     
     # 设置数据集和数据加载器
     class TextDataset(Dataset):
-        def __init__(self, texts, tokenizer, max_length=128):
+        def __init__(self, texts, tokenizer, max_length=TRAIN_MAX_SEQ_LEN):
             self.texts = texts
             self.tokenizer = tokenizer
             self.max_length = max_length
@@ -311,20 +332,7 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
     )
 
     debug_print("创建模型配置...")
-    config = APTConfig(
-        vocab_size=tokenizer.vocab_size,
-        d_model=768,
-        d_ff=2048,
-        num_heads=12,
-        num_encoder_layers=4,
-        num_decoder_layers=4,
-        max_seq_len=128,
-        dropout=0.2,
-        epsilon=2.0,
-        alpha=0.001,
-        beta=0.001,
-        base_lr=learning_rate
-    )
+    config = default_train_config(tokenizer.vocab_size, learning_rate)
     
     debug_print("初始化模型...")
     model = APTLargeModel(config).to(device)
@@ -339,6 +347,7 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
     # 早停设置
     best_loss = float('inf')
     saved_epoch = None  # 最近一次成功保存的轮次
+    history = {'loss': [], 'learning_rate': []}  # 每轮平均损失与学习率, 训练结束写入 save_path/training_history.json
     save_error = None   # 最近一次保存失败的异常; 成功保存后清空
     patience = 5
     patience_counter = 0
@@ -535,6 +544,8 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
                 continue
 
         avg_loss = total_loss / max(1, len(dataloader))
+        history['loss'].append(float(avg_loss))
+        history['learning_rate'].append(float(scheduler.get_last_lr()[0]))
         info_print(f"Epoch {epoch+1}/{epochs} 完成, 平均损失: {avg_loss:.4f}")
 
         # 训练保护验证检查
@@ -594,6 +605,14 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
         if stats['stopped']:
             info_print(f"  停止原因: {stats['stop_reason']}")
         info_print(f"{'='*80}\n")
+
+    try:
+        os.makedirs(save_path, exist_ok=True)
+        with open(os.path.join(save_path, 'training_history.json'), 'w', encoding='utf-8') as f:
+            json.dump(history, f, indent=2)
+    except OSError as e:
+        if logger:
+            logger.warning(f"训练历史写入失败: {e}")
 
     if save_error is not None:
         kept = (f"磁盘上保留的是第 {saved_epoch} 轮的模型" if saved_epoch else "磁盘上没有可用的模型")

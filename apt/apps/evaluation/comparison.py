@@ -13,9 +13,9 @@ from datetime import datetime
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ..utils.visualization import ModelVisualizer
+from apt.apps.plugins.visualization.model_visualization_plugin import ModelVisualizer
 from .model_evaluator import ModelEvaluator, evaluate_model
-from ..utils.cache_manager import CacheManager
+from apt.core.resources import CacheManager
 from apt.trainops.checkpoints.checkpoint import load_model
 
 
@@ -43,7 +43,8 @@ class ModelComparison:
         self.models = {}
         self.results = {}
         self.evaluator = ModelEvaluator(logger=logger)
-        self.visualizer = ModelVisualizer(cache_manager=cache_manager, logger=logger)
+        self.evaluator.visualizer.output_dir = output_dir
+        self.visualizer = ModelVisualizer(cache_manager=cache_manager, logger=logger, output_dir=output_dir)
     
     def add_model(self, model_name: str, model_path: str) -> bool:
         """
@@ -197,7 +198,11 @@ class ModelComparison:
             for model_name in models:
                 try:
                     # Extract the main evaluation score for each model
-                    overall_scores[model_name] = performance[model_name].get("overall", {}).get("average", 0)
+                    # evaluate_model 的结果按内部名字 "model" 套了一层: {"model": {"overall": {"average_score": ...}}}
+                    perf = performance[model_name]
+                    perf = perf.get("model", perf)
+                    overall = perf.get("overall", {})
+                    overall_scores[model_name] = overall.get("average_score", overall.get("average", 0))
                 except (KeyError, AttributeError):
                     overall_scores[model_name] = 0
             
