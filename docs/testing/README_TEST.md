@@ -33,7 +33,7 @@ python test_all_commands.py
 - **工具相关**: clean-cache, estimate, process-data
 - **信息相关**: info, list, size
 - **维护相关**: prune, backup
-- **分发相关**: upload, export-ollama
+- **分发相关**: upload
 - **通用命令**: help
 
 ### Console 命令

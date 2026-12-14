@@ -76,7 +76,6 @@ APT-Transformer (Autopoietic Transformer) is a production-ready PyTorch Transfor
 - graph_rag_plugin.py      : GraphRAG插件 - 图检索增强生成集成到训练流程
 - training_monitor_plugin.py : SOSA监控插件 - 训练过程实时监控WebUI
 - web_search_plugin.py     : Web搜索插件 - 集成6个搜索后端(Tavily/Perplexity/DuckDuckGo/Serper/Brave/Volcengine)
-- ollama_export_plugin.py  : Ollama导出 - 将APT模型导出为Ollama格式本地部署
 - version_manager.py       : 插件版本管理 - 插件兼容性检查和版本控制
 
 ## apt_model/data
@@ -99,7 +98,7 @@ APT-Transformer (Autopoietic Transformer) is a production-ready PyTorch Transfor
   * **评估命令**: eval, test, compare
   * **数据命令**: process-data, clean-cache
   * **工具命令**: info, list, size, prune, backup
-  * **分发命令**: upload, export-ollama
+  * **分发命令**: upload
   * **高级命令**: distill, compress
   * **健壮性**: 7个问题已修复(编码处理/目录检查/除零保护/字典安全访问)
 - parser.py                : 参数解析 - argparse包装，支持子命令和配置文件

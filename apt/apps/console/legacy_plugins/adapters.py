@@ -92,45 +92,6 @@ def create_cloud_storage_adapter(config: Optional[Dict[str, Any]] = None) -> Leg
     )
 
 
-def create_ollama_export_adapter(config: Optional[Dict[str, Any]] = None) -> LegacyPluginAdapter:
-    """
-    创建Ollama导出插件适配器
-
-    功能：
-    - 转换为GGUF格式
-    - 创建Modelfile
-    - 注册到本地Ollama
-    - 模型测试和验证
-    - 支持多种量化格式（Q4_0, Q4_K_M, Q5_K_M, Q8_0, FP16）
-
-    Args:
-        config: 插件配置字典
-
-    Returns:
-        适配后的插件实例
-    """
-    # Ollama插件在项目根目录
-    project_root = Path(__file__).parent.parent.parent.parent
-    sys.path.insert(0, str(project_root))
-    from ollama_export_plugin import OllamaExportPlugin
-
-    config = config or {}
-    legacy_plugin = OllamaExportPlugin(config)
-
-    return LegacyPluginAdapter(
-        legacy_plugin=legacy_plugin,
-        name="ollama_export",
-        priority=PluginPriority.POST_CLEANUP,  # 900
-        events=["on_shutdown"],
-        category="export",
-        blocking=False,
-        description="Ollama导出 - GGUF转换、本地部署、量化支持",
-        required_capabilities=[],
-        optional_capabilities=["quantization"],
-        provides_capabilities=["ollama_export", "gguf_conversion"],
-    )
-
-
 def create_distillation_adapter(config: Optional[Dict[str, Any]] = None) -> LegacyPluginAdapter:
     """
     创建模型蒸馏插件适配器
@@ -326,7 +287,6 @@ def create_debugging_adapter(config: Optional[Dict[str, Any]] = None) -> LegacyP
 LEGACY_ADAPTERS = {
     "huggingface_integration": create_huggingface_adapter,
     "cloud_storage": create_cloud_storage_adapter,
-    "ollama_export": create_ollama_export_adapter,
     "model_distillation": create_distillation_adapter,
     "model_pruning": create_pruning_adapter,
     "multimodal_training": create_multimodal_adapter,

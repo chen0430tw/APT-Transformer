@@ -274,7 +274,7 @@ apt/apps/plugins/
 - 判断：禁用后核心功能仍可运行
 
 **2. 外部服务集成**
-- 示例：web_search, ollama_export, mcp_integration
+- 示例：web_search, mcp_integration
 - 判断：依赖第三方服务/协议
 
 **3. 可选训练方法**

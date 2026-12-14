@@ -27,7 +27,6 @@
 | Plugin | Description | Status |
 |--------|-------------|--------|
 | `graph_rag_plugin.py` | GraphRAG系统 - 图检索增强生成 | ✅ Active |
-| `ollama_export_plugin.py` | Ollama导出 - GGUF格式转换和注册 | ✅ Active |
 | `web_search_plugin.py` | Web搜索集成 - 检索增强生成 | ✅ Active |
 
 ---

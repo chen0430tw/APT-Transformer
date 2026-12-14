@@ -303,7 +303,7 @@ Examples:
     # ===============================
     manage_group = parser.add_argument_group('Model & File Management Options')
     manage_group.add_argument('--model', type=str, default=None,
-                              help='Model directory or file (info, size, test, backup, upload, export-ollama)')
+                              help='Model directory or file (info, size, test, backup, upload)')
     manage_group.add_argument('--models', type=str, nargs='+', default=None,
                               help='Models to compare as name:path, e.g. big:./m small:./st (compare)')
     manage_group.add_argument('--data', type=str, default=None, help='Data file (info, size)')
@@ -311,7 +311,7 @@ Examples:
                               help='Directory to scan (list, size, prune, backup; default: current directory)')
     manage_group.add_argument('--input', type=str, default=None, help='Input file (process-data)')
     manage_group.add_argument('--output', type=str, default=None,
-                              help='Output path (process-data, backup, export-ollama)')
+                              help='Output path (process-data, backup)')
     manage_group.add_argument('--prompt', type=str, default=None, help='Single test prompt (test)')
     manage_group.add_argument('--prompts', type=str, nargs='+', default=None, help='Prompts to compare with (compare)')
     manage_group.add_argument('--test-file', type=str, default=None, help='File with one prompt per line (test)')
@@ -329,18 +329,14 @@ Examples:
     manage_group.add_argument('--no-clean', dest='clean', action='store_false', help='process-data: skip cleaning')
 
     # ===============================
-    #  发布命令参数 (upload, export-ollama)
+    #  上传命令参数 (upload)
     # ===============================
-    publish_group = parser.add_argument_group('Upload & Export Options')
+    publish_group = parser.add_argument_group('Upload Options')
     publish_group.add_argument('--repo', type=str, default=None, help='Target repo id (upload)')
     publish_group.add_argument('--platform', type=str, default='huggingface',
                                choices=['huggingface', 'modelscope'], help='Upload platform (default: huggingface)')
     publish_group.add_argument('--private', action='store_true', help='Create a private repo (upload)')
     publish_group.add_argument('--message', type=str, default='Upload model via APT CLI', help='Commit message (upload)')
-    publish_group.add_argument('--model-name', type=str, default='apt-model', help='Ollama model name (export-ollama)')
-    publish_group.add_argument('--quantization', type=str, default='Q4_K_M', help='Ollama quantization (default: Q4_K_M)')
-    publish_group.add_argument('--context-length', type=int, default=2048, help='Ollama context length (default: 2048)')
-    publish_group.add_argument('--register', action='store_true', help='export-ollama: register with local Ollama')
 
     # ===============================
     #  HuggingFace / 推理 / 蒸馏训练参数

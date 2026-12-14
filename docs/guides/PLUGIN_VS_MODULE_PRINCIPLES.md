@@ -36,7 +36,6 @@
 **示例**:
 - ✅ `integration/web_search` - Web搜索集成
 - ✅ `integration/graph_rag` - GraphRAG外部系统
-- ✅ `integration/ollama_export` - Ollama导出
 - ✅ `protocol/mcp_integration` - MCP协议
 
 **判断标准**:
@@ -232,7 +231,6 @@
 | training_monitor | core | ✅ 正确 |
 | version_manager | core | ✅ 正确 |
 | graph_rag | integration | ✅ 正确 |
-| ollama_export | integration | ✅ 正确 |
 | web_search | integration | ✅ 正确 |
 | teacher_api | distillation | ✅ 正确 |
 | visual_distillation | distillation | ✅ 正确 |

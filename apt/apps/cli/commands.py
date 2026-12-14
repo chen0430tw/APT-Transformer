@@ -2337,86 +2337,6 @@ def run_upload_command(args):
         return _handle_command_error("上传", e, logger)
 
 
-def run_export_ollama_command(args):
-    """
-    导出模型为 Ollama 格式
-
-    用法:
-        python -m apt export-ollama --model ./apt_model --output ./ollama_model
-        python -m apt export-ollama --model ./model --output ./ollama --quantization Q4_K_M
-
-    参数:
-        args: 命令行参数
-
-    返回:
-        int: 退出码
-    """
-    logger, lang_manager, device = _initialize_common(args)
-
-    try:
-        from apt.apps.plugins.integration.ollama_export_plugin import OllamaExportPlugin
-
-        # 获取模型路径
-        model_path = getattr(args, 'model', None)
-        if not model_path:
-            print("❌ 错误: 请指定模型路径 --model")
-            return 1
-
-        # 获取输出路径
-        output_path = (getattr(args, 'output', None) or './ollama_export')
-
-        # 配置导出参数
-        export_config = {
-            'quantization': getattr(args, 'quantization', 'Q4_K_M'),  # Q4_0, Q4_K_M, Q5_K_M, Q8_0
-            'context_length': getattr(args, 'context_length', 2048),
-            'temperature': getattr(args, 'temperature', 0.7)
-        }
-
-        print(f"\n📦 开始导出为 Ollama 格式...")
-        print(f"   模型路径: {model_path}")
-        print(f"   输出路径: {output_path}")
-        print(f"   量化方式: {export_config['quantization']}")
-
-        # 创建导出插件
-        exporter = OllamaExportPlugin(export_config)
-
-        # 导出为 GGUF 格式
-        gguf_path = exporter.export_to_gguf(
-            model_path=model_path,
-            output_path=output_path,
-            quantization=export_config['quantization']
-        )
-
-        # 创建 Modelfile
-        modelfile_path = exporter.create_modelfile(
-            gguf_path=gguf_path,
-            model_name=getattr(args, 'model_name', 'apt-model'),
-            output_dir=output_path
-        )
-
-        # 可选：自动注册到 Ollama
-        if getattr(args, 'register', False):
-            print("\n🚀 注册到 Ollama...")
-            success = exporter.register_to_ollama(
-                modelfile_path=modelfile_path,
-                model_name=getattr(args, 'model_name', 'apt-model')
-            )
-            if success:
-                print("✅ 已注册到 Ollama！")
-                print(f"   使用: ollama run {getattr(args, 'model_name', 'apt-model')}")
-            else:
-                print("⚠️  注册失败，请手动运行: ollama create -f " + modelfile_path)
-        else:
-            print("\n💡 提示: 使用 --register 自动注册到 Ollama")
-            print(f"   或手动运行: ollama create -f {modelfile_path}")
-
-        print(f"\n✅ 导出完成！")
-        return 0
-
-    except Exception as e:
-        return _handle_command_error("Ollama导出", e, logger)
-
-
 def run_fine_tune_command(args):
     """
     执行模型微调命令: 从 quickcook 检查点续训 (训练由 pretrain_quickcook 完成)
@@ -2993,8 +2913,6 @@ def register_core_commands():
                     help_text="备份模型或数据")
     register_command("upload", run_upload_command, category="distribution",
                     help_text="上传模型或数据")
-    register_command("export-ollama", run_export_ollama_command, category="distribution",
-                    help_text="导出模型到 Ollama 格式")
 
     # 高级技术功能命令 (APT 2.0)
     register_command("blackwell-simulate", run_blackwell_simulate_command, category="advanced",

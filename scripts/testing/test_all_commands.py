@@ -55,7 +55,6 @@ CORE_COMMANDS = [
 
     # 分发相关
     "upload",
-    "export-ollama",
 
     # 通用命令
     "help",
@@ -100,7 +99,6 @@ HELP_ONLY_COMMANDS = {
     "compare",
     "backup",
     "upload",
-    "export-ollama",
     "process-data",
 }
 

@@ -140,7 +140,6 @@
         "integration": {
           "__init__.py": "file",
           "graph_rag_plugin.py": "file",
-          "ollama_export_plugin.py": "file",
           "web_search_plugin.py": "file"
         },
         "memory": {

@@ -227,7 +227,7 @@ from apt.model.architectures import APTLargeModel
   * 评估命令: eval, test, compare
   * 数据命令: process-data, clean-cache
   * 工具命令: info, list, size, prune, backup
-  * 分发命令: upload, export-ollama
+  * 分发命令: upload
   * 高级命令: distill, compress
 - **parser.py** - 参数解析: argparse包装，支持子命令和配置文件
 - **command_registry.py** - 命令注册表: 动态注册和发现CLI命令
@@ -270,7 +270,7 @@ from apt.model.architectures import APTLargeModel
 - **evaluation/** - model_comparison_plugin, model_evaluator_plugin
 - **experimental/** - plugin_6_multimodal_training, plugin_7_data_processors, plugin_8_advanced_debugging
 - **hardware/** - cloud_npu_adapter_plugin, npu_backend_plugin, virtual_blackwell_plugin
-- **integration/** - graph_rag_plugin, ollama_export_plugin, web_search_plugin
+- **integration/** - graph_rag_plugin, web_search_plugin
 - **memory/** - aim_memory_plugin
 - **monitoring/** - gradient_monitor_plugin, resource_monitor_plugin
 - **optimization/** - mxfp4_quantization_plugin

@@ -62,7 +62,6 @@ def show_help():
 
 🌐 DISTRIBUTION:
   upload             Upload models
-  export-ollama      Export to Ollama
 
 🎁 APX (Model Packaging) - 🆕 NEW in 2.0:
   pack-apx           Package model into APX format
@@ -124,9 +123,6 @@ def show_help():
 
   FP8 support check:
     python -m apt blackwell-simulate
-
-  Export:
-    python -m apt export-ollama --model-path ./my_model
 
   Web Services:
     python -m apt.apps.webui.app --port 8080

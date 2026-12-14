@@ -8,7 +8,6 @@ try:
     from apt.apps.console.apt.apps.plugins.adapters import (
         create_huggingface_adapter,
         create_cloud_storage_adapter,
-        create_ollama_export_adapter,
         create_distillation_adapter,
         create_pruning_adapter,
         create_multimodal_adapter,
@@ -18,7 +17,6 @@ try:
 except ImportError:
     create_huggingface_adapter = None
     create_cloud_storage_adapter = None
-    create_ollama_export_adapter = None
     create_distillation_adapter = None
     create_pruning_adapter = None
     create_multimodal_adapter = None
@@ -28,7 +26,6 @@ except ImportError:
 __all__ = [
     'create_huggingface_adapter',
     'create_cloud_storage_adapter',
-    'create_ollama_export_adapter',
     'create_distillation_adapter',
     'create_pruning_adapter',
     'create_multimodal_adapter',
