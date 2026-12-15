@@ -1145,15 +1145,15 @@ class APTEncoderLayer(_NormPositionMixin, nn.Module):
         # 🚀 左旋平滑残差连接（替换传统泰勒展开）
         if use_left_spin:
             self.left_spin_attn = LeftSpinResidual(
-                alpha=alpha,  # 修复：使用与 AutopoieticAttention 一致的 alpha
-                tau=init_tau,  # 修复：使用与 AutopoieticAttention 一致的 init_tau
+                alpha=left_spin_alpha,  # 左旋平滑自己的缓冲强度 (与注意力的 alpha 无关)
+                tau=left_spin_tau,  # 左旋平滑自己的尖点阈值 (与注意力的 init_tau 无关)
                 beta=left_spin_beta,
                 gate_type='normalized',
                 adaptive=True
             )
             self.left_spin_ffn = LeftSpinResidual(
-                alpha=alpha,  # 修复：使用与 AutopoieticAttention 一致的 alpha
-                tau=init_tau,  # 修复：使用与 AutopoieticAttention 一致的 init_tau
+                alpha=left_spin_alpha,  # 左旋平滑自己的缓冲强度 (与注意力的 alpha 无关)
+                tau=left_spin_tau,  # 左旋平滑自己的尖点阈值 (与注意力的 init_tau 无关)
                 beta=left_spin_beta,
                 gate_type='normalized',
                 adaptive=True
@@ -1367,22 +1367,22 @@ class APTDecoderLayer(_NormPositionMixin, nn.Module):
         # 🚀 左旋平滑残差连接（3个子层）
         if use_left_spin:
             self.left_spin_self_attn = LeftSpinResidual(
-                alpha=alpha,  # 修复：使用与 AutopoieticAttention 一致的 alpha
-                tau=init_tau,  # 修复：使用与 AutopoieticAttention 一致的 init_tau
+                alpha=left_spin_alpha,  # 左旋平滑自己的缓冲强度 (与注意力的 alpha 无关)
+                tau=left_spin_tau,  # 左旋平滑自己的尖点阈值 (与注意力的 init_tau 无关)
                 beta=left_spin_beta,
                 gate_type='normalized',
                 adaptive=True
             )
             self.left_spin_cross_attn = LeftSpinResidual(
-                alpha=alpha,  # 修复：使用与 AutopoieticAttention 一致的 alpha
-                tau=init_tau,  # 修复：使用与 AutopoieticAttention 一致的 init_tau
+                alpha=left_spin_alpha,  # 左旋平滑自己的缓冲强度 (与注意力的 alpha 无关)
+                tau=left_spin_tau,  # 左旋平滑自己的尖点阈值 (与注意力的 init_tau 无关)
                 beta=left_spin_beta,
                 gate_type='normalized',
                 adaptive=True
             )
             self.left_spin_ffn = LeftSpinResidual(
-                alpha=alpha,  # 修复：使用与 AutopoieticAttention 一致的 alpha
-                tau=init_tau,  # 修复：使用与 AutopoieticAttention 一致的 init_tau
+                alpha=left_spin_alpha,  # 左旋平滑自己的缓冲强度 (与注意力的 alpha 无关)
+                tau=left_spin_tau,  # 左旋平滑自己的尖点阈值 (与注意力的 init_tau 无关)
                 beta=left_spin_beta,
                 gate_type='normalized',
                 adaptive=True

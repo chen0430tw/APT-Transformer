@@ -61,7 +61,7 @@ APT（Autopoietic Transformer，自生成变换器）是一个 decoder-only 语�
 
 本文贡献：
 
-- 当前 APT 的完整形式化，包括每个开关的实际默认值和几处无效配置（§2、§3）。
+- 当前 APT 的完整形式化，包括每个开关的实际默认值和配置上的注意事项（§2、§3）。
 - 当前 APT 的因果性定理，以及三个历史缺陷的修复记录（§4）。
 - FFT token 混合层：从 ICLM 乘法出发的推导、因果性引理和复杂度分析（§2.5、§4）。
 - 组件消融，定位"APT 注意力学不动"的原因（§6.2）。
@@ -119,9 +119,12 @@ $$
 | `use_moe` | False | 协变可把 dense FFN 升级为 MoE |
 | `scale_embedding` | True | 嵌入乘 $\sqrt d$ |
 
-**无效配置**（接受但不起作用，记录在此以免误用）：
+**配置注意事项**：
 
-- `left_spin_alpha` 和 `left_spin_tau` 会传入层的构造函数，但左旋平滑实际用的是注意力的 `alpha` 和 `init_tau`。两者默认都是 0.1 和 1.0，所以默认配置下数值恰好一致。
+- `left_spin_alpha` 和 `left_spin_tau` 在 2026-12-15 之前不起作用：左旋平滑实际用的是注意力的 `alpha` 和 `init_tau`。
+  - quickcook 下两组默认值相同（0.1、1.0），所以不受影响。
+  - CLI `apt train` 的配置是 `alpha=0.001`，左旋平滑的缓冲强度因此只有 0.001，近乎关闭。
+  - 修复后两组参数各管各的。左旋平滑的 $\alpha,\tau$ 是不训练的参数，随 `state_dict` 保存，所以旧检查点加载后仍沿用当时的值，输出不变（`tests/test_left_spin_params.py`）。
 - `moe_capacity_factor` 没有被使用：MoE 是逐 token 路由，没有容量截断（这一点对 §4 的因果性证明是必要的）。
 
 ### 2.2 注意力核心
@@ -162,7 +165,7 @@ s_t=\frac{\|\Delta u_t\|}{\varepsilon+\|u_t\|}+w_2\,\frac{\big|\|\Delta u_t\|-\d
 g_t=\frac{1}{\sqrt{1+\phi_t^2}}
 $$
 
-- 参数：$\alpha=0.1,\ \tau=1,\ \beta=0.7,\ w_2=0.5$。
+- 参数：$\alpha=0.1,\ \tau=1,\ \beta=0.7,\ w_2=0.5$（$\alpha,\tau$ 由 `left_spin_alpha`、`left_spin_tau` 配置）。
 - $\bar\phi$ 和 $\delta$ 是两个 0 维状态：上一次调用中 $\phi$ 的均值，以及 $\|\Delta u\|$ 的均值。
 
 **状态语义（`46432af` 起）**：仿照 BatchNorm 的滑动统计（Ioffe & Szegedy, 2015）。
@@ -553,7 +556,7 @@ APT 的参数量和 FLOPs 是对照组的 1.87 倍，却在所有因果指标上
 
 **代码层面的待办**：
 
-- `left_spin_alpha / left_spin_tau` 和 `moe_capacity_factor` 是无效配置（§2.1）。
+- `moe_capacity_factor` 是无效配置（§2.1）。
 - quickcook 中 APT 的默认值仍是 post-norm、不用 RoPE。为了保证旧命令的结构不变，本文没有修改默认值。
 
 ---
