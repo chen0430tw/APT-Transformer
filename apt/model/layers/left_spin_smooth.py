@@ -64,8 +64,9 @@ class LeftSpinStep(nn.Module):
         # 0-dim 标量 buffer：形状永远是 ()，torch.compile 下 shape 稳定
         # phi_prev  : 上一步 phi 的均值 EMA（广播到任意 [B, T]）
         # delta_prev: 上一步 ‖Δu‖ 的均值 EMA（广播到任意 [B, T]）
-        self.register_buffer('phi_prev',   torch.zeros(()), persistent=False)
-        self.register_buffer('delta_prev', torch.zeros(()), persistent=False)
+        # 训练时更新, 推理时冻结 (同 BatchNorm 的滑动统计), 随检查点保存
+        self.register_buffer('phi_prev',   torch.zeros(()))
+        self.register_buffer('delta_prev', torch.zeros(()))
 
     def compute_spike_strength(
         self,
@@ -103,6 +104,9 @@ class LeftSpinStep(nn.Module):
             )
         else:
             a = torch.zeros_like(d)
+        if delta_prev is not None and not self.training:
+            # 推理时状态冻结; delta_prev=0 表示没有训练历史 (旧检查点没存), 此时 a 恒为 1, 不计入
+            a = torch.where(delta_prev > 0, a, torch.zeros_like(a))
 
         # 组合
         s = self.w1 * d + self.w2 * a
@@ -129,7 +133,8 @@ class LeftSpinStep(nn.Module):
         phi = (1 - self.beta) * self.phi_prev + self.beta * phi_raw   # [B, T]
 
         # 只将均值写回标量 buffer，形状永不改变
-        self.phi_prev.copy_(phi.detach().mean())
+        if self.training:  # 推理时冻结, 输出不随推理输入的顺序变化
+            self.phi_prev.copy_(phi.detach().mean())
 
         return torch.clamp(phi, min=0.0)
 
@@ -202,10 +207,11 @@ class LeftSpinStep(nn.Module):
         delta_u_eff = g_expanded * delta_u
         u_next = u + delta_u_eff
 
-        # 5. 更新历史：只存均值范数到 0-dim 标量，shape 永不改变
-        self.delta_prev.copy_(
-            delta_u.detach().norm(p=2, dim=-1).mean()
-        )
+        # 5. 更新历史：只存均值范数到 0-dim 标量，shape 永不改变; 推理时冻结
+        if self.training:
+            self.delta_prev.copy_(
+                delta_u.detach().norm(p=2, dim=-1).mean()
+            )
 
         # 6. 统计信息
         # 保留为张量，避免 .item() 触发 GPU→CPU 同步；
@@ -242,6 +248,9 @@ class LeftSpinStep(nn.Module):
                 saved = state_dict[key]
                 if saved.shape != ():
                     state_dict[key] = saved.float().mean().reshape(())
+            else:
+                # 这期间的检查点不存状态 (曾为 persistent=False): 沿用当前值 (默认 0 = 没有历史)
+                state_dict[key] = getattr(self, key[len(prefix):]).detach().clone()
 
         super()._load_from_state_dict(
             state_dict, prefix, local_metadata, strict,
@@ -276,7 +285,8 @@ class LeftSpinResidual(nn.Module):
         参数:
             alpha, tau, beta: LeftSpinStep 参数
             gate_type: 门控类型
-            adaptive: 是否根据训练/推理自动调整
+            adaptive: 保留参数以兼容旧调用, 不再起作用。推理时同样做平滑, 历史状态冻结
+                      (之前 adaptive=True 推理时跳过平滑, 训练和推理跑的不是同一个模型)
         """
         super().__init__()
 
@@ -305,18 +315,14 @@ class LeftSpinResidual(nn.Module):
         返回:
             output: 左旋平滑后的输出
         """
-        # 自适应控制：训练时启用，推理时可选
-        use_smooth = True
-        if self.adaptive and not self.training:
-            # 推理时可以禁用（减少计算）
-            use_smooth = False
+        # 训练和推理都做平滑; 推理时 LeftSpinStep 的历史状态冻结 (见 LeftSpinStep)
+        output, stats = self.left_spin(x, residual, use_smooth=True)
 
-        output, stats = self.left_spin(x, residual, use_smooth=use_smooth)
-
-        # 更新统计
-        self.total_steps += 1
-        if stats['smoothed']:
-            self.smoothed_steps += 1
+        # 更新统计 (只在训练时计数, 推理不改模型状态)
+        if self.training:
+            self.total_steps += 1
+            if stats['smoothed']:
+                self.smoothed_steps += 1
 
         return output
 
@@ -465,7 +471,8 @@ class AdaptiveLeftSpinStep(LeftSpinStep):
 
         # phi_prev 是 0-dim 标量，直接广播
         phi = (1 - self.beta) * self.phi_prev + self.beta * phi_raw
-        self.phi_prev.copy_(phi.detach().mean())
+        if self.training:  # 推理时冻结, 输出不随推理输入的顺序变化
+            self.phi_prev.copy_(phi.detach().mean())
 
         return torch.clamp(phi, min=0.0)
 
