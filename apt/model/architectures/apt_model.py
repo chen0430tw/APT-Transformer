@@ -545,6 +545,11 @@ class TopKRouter(nn.Module):
         return balance_loss + z_loss
 
 
+def _norm_capacity(value) -> float:
+    """MoE 容量因子: None / <=0 → 0.0 (不限)"""
+    return float(value) if value is not None and float(value) > 0 else 0.0
+
+
 def _gate_pool(x: torch.Tensor, causal: bool) -> torch.Tensor:
     """序列级门控的输入: (B,T,D) 沿 T 取均值。
 
@@ -641,6 +646,11 @@ class MoEFFN(_CausalGateMixin, nn.Module):
 
     causal_gate: shared_expert 的融合门控只看当前位置及之前 (见 _gate_pool)
 
+    capacity_factor: 每个专家的容量上限 (见 _capacity_keep), None / <=0 = 不限。
+      按序列、按前缀计算: 位置 t 处专家 e 最多接 ceil(f·(t+1)·k/E) 个分配, 超出的分配丢弃 (该专家不计算,
+      权重记 0, 输入靠残差直通)。只看 0..t, 所以不破坏因果性, 整段前向与逐前缀前向一致, 也不受同批其他序列影响。
+      容量随权重保存 (buffer moe_capacity, 0 = 不限); 没有它的旧检查点 = 当时没有容量限制, 加载后沿用不限。
+
     后端策略（可扩展）:
       - 默认: 纯 PyTorch loop dispatch (兼容性最好)
       - 可选: megablocks / scattermoe / tutel (安装后自动启用)
@@ -668,7 +678,7 @@ class MoEFFN(_CausalGateMixin, nn.Module):
         self.use_moe = use_moe
         self.d_model = d_model
         self.top_k = top_k
-        self.capacity_factor = capacity_factor
+        self._capacity = _norm_capacity(capacity_factor)  # 前向用 python float, 不触发 GPU→CPU 同步
         self.use_shared_expert = shared_expert and use_moe
 
         if not use_moe:
@@ -704,6 +714,7 @@ class MoEFFN(_CausalGateMixin, nn.Module):
                         nn.Linear(dim_feedforward, d_model),
                     ))
             self.experts = nn.ModuleList(experts)
+            self.register_buffer("moe_capacity", torch.tensor(self._capacity, dtype=torch.float32))
 
             # 可选 shared expert (always-on dense 专家)
             if self.use_shared_expert:
@@ -720,6 +731,48 @@ class MoEFFN(_CausalGateMixin, nn.Module):
                 self.shared_gate = nn.Linear(d_model, 1, bias=True)
                 self._init_causal_gate(causal_gate)
 
+    @property
+    def capacity_factor(self) -> float:
+        """0.0 = 不限容量"""
+        return self._capacity
+
+    @capacity_factor.setter
+    def capacity_factor(self, value) -> None:  # 训练回调 (moe_capacity 退火) 用 setattr 改它
+        self._capacity = _norm_capacity(value)
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        key = prefix + "moe_capacity"
+        if key in destination:
+            destination[key] = torch.full_like(destination[key], self._capacity)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        key = prefix + "moe_capacity"
+        if "moe_capacity" in self._buffers:
+            if key not in state_dict and f"{prefix}router.gate.weight" in state_dict:
+                # 修复前 capacity_factor 不起作用, 旧检查点都是不限容量训练出来的
+                state_dict[key] = torch.zeros(())
+                if self._capacity > 0:
+                    warnings.warn("检查点没有 moe_capacity, 是 capacity_factor 生效之前训练的 MoE: 沿用不限容量。")
+            if key in state_dict:
+                self._capacity = float(state_dict[key])
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+    def _capacity_keep(self, indices: torch.Tensor) -> torch.Tensor:
+        """(B,T,k) 专家下标 → (B,T,k) bool, 是否在容量内。
+
+        同一序列内按 (位置, 第几选择) 排队, 专家 e 的第 r 个分配 (r 从 1 起) 在位置 t 处保留当且仅当
+        r <= ceil(f·(t+1)·k/E)。只用到 0..t 的路由结果, 所以是因果的。
+        """
+        B, T, k = indices.shape
+        E = len(self.experts)
+        oh = F.one_hot(indices, E).to(torch.int32)                       # (B,T,k,E)
+        rank = oh.view(B, T * k, E).cumsum(dim=1).view(B, T, k, E)
+        rank = (rank * oh).sum(dim=-1)                                   # (B,T,k) 在所选专家队列里的名次
+        t = torch.arange(1, T + 1, device=indices.device, dtype=torch.float32)
+        cap = torch.ceil(self._capacity * t * k / E).view(1, T, 1)
+        return rank <= cap
+
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         参数:
@@ -735,12 +788,14 @@ class MoEFFN(_CausalGateMixin, nn.Module):
         # --- MoE dispatch ---
         B, T, D = x.shape
         weights, indices, aux_loss = self.router(x)  # (B,T,k), (B,T,k), scalar
+        keep = self._capacity_keep(indices) if self._capacity > 0 else None  # (B,T,k) 或 None
 
         # Token-level dispatch: 对每个 token 加权组合 top_k 专家输出
         # 使用高效的 batch 实现，避免 python-level loop over tokens
         x_flat = x.view(B * T, D)                                  # (N, D)
         weights_flat = weights.view(B * T, self.top_k)              # (N, k)
         indices_flat = indices.view(B * T, self.top_k)              # (N, k)
+        keep_flat = keep.view(B * T, self.top_k) if keep is not None else None
 
         # 稀疏 dispatch：移除 .any() CPU 同步，保留掩码索引以维持稀疏计算量
         # 空 mask 时 x_flat[mask] 形状为 (0, D)，expert 正常处理空 batch，无需 if 守卫
@@ -752,6 +807,8 @@ class MoEFFN(_CausalGateMixin, nn.Module):
             weights_k = weights_flat[:, k_idx]           # (N,)
             for e_idx in range(len(self.experts)):
                 mask = (expert_indices_k == e_idx)       # (N,) bool，无 .any() 同步
+                if keep_flat is not None:
+                    mask = mask & keep_flat[:, k_idx]    # 超出容量的分配: 该专家不算
                 expert_input = x_flat[mask]              # (n_e, D)，空 batch 时 n_e=0
                 expert_output = self.experts[e_idx](expert_input)  # (n_e, D)
                 output[mask] += weights_k[mask].unsqueeze(-1) * expert_output

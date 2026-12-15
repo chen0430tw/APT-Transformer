@@ -149,6 +149,8 @@ def build_moe(old: nn.Module, experts: List[nn.Module], gate_w: torch.Tensor,
     new = MoEFFN(d, hidden, dropout=dropout, use_swiglu=True, use_moe=True, num_experts=1,
                  top_k=1, shared_expert=False, noisy_gating=noise_w is not None)
     new.experts = nn.ModuleList(experts)
+    # 容量沿用原 MoE 层; dense 升级来的不限容量 (丢分配会破坏升级 / 拆分的保函数性, 也会扭曲反思看到的路由份额)
+    new.capacity_factor = old.capacity_factor if getattr(old, "use_moe", False) else 0.0
     new.top_k = min(top_k, n)
     router = new.router
     router.num_experts = n

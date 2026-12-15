@@ -125,7 +125,9 @@ $$
   - quickcook 下两组默认值相同（0.1、1.0），所以不受影响。
   - CLI `apt train` 的配置是 `alpha=0.001`，左旋平滑的缓冲强度因此只有 0.001，近乎关闭。
   - 修复后两组参数各管各的。左旋平滑的 $\alpha,\tau$ 是不训练的参数，随 `state_dict` 保存，所以旧检查点加载后仍沿用当时的值，输出不变（`tests/test_left_spin_params.py`）。
-- `moe_capacity_factor` 没有被使用：MoE 是逐 token 路由，没有容量截断（这一点对 §4 的因果性证明是必要的）。
+- `moe_capacity_factor` 在 2026-12-15 之前没有被使用，MoE 没有容量截断。
+  - 现在按序列、按前缀实现，保持因果（§2.6，引理 5）。
+  - 容量随权重保存；没有它的旧检查点加载后沿用不限容量，输出不变（`tests/test_moe_capacity.py`）。
 
 ### 2.2 注意力核心
 
@@ -241,7 +243,18 @@ $$
 - 可选的 shared expert，其融合门控也使用累积均值（`_gate_pool(causal=True)`）；
 - 辅助损失（负载均衡 + z-loss）。
 
-路由逐 token 独立，没有容量截断。默认不启用，协变的 `upcycle` 会把 dense FFN 无损地升级为 2 专家、top-2 的 MoE（§2.7）。
+**容量限制**（`moe_capacity_factor` $=f$，默认 1.25；None 或 $\le0$ 表示不限）：
+
+- 同一序列内的分配按（位置，第几选择）排队。专家 $e$ 的第 $r$ 个分配在位置 $t$（从 0 起）处保留，当且仅当
+
+$$
+r\le C_t=\big\lceil f\,(t+1)\,k/E\big\rceil .
+$$
+
+- 超出的分配不计算，权重记 0，该 token 只靠残差和 shared expert 通过。
+- 这与 Switch / GShard 的做法不同。它们按整个 batch 的 $B\cdot T$ 个 token 计算容量，按位置排优先级。那样一来，一个 token 是否被丢弃，取决于序列总长和同批的其他序列，整段前向与逐前缀前向也会不一致。
+
+默认不启用 MoE。协变的 `upcycle` 会把 dense FFN 无损地升级为 2 专家、top-2 的 MoE（§2.7），这类层不设容量：丢弃分配会破坏升级和拆分的保函数性。
 
 ### 2.7 协变：训练中的结构自我改写
 
@@ -293,7 +306,7 @@ $$
 
 **定义**：模型 $f$ 满足自回归因果性，当且仅当对所有 $s<u$，有 $\partial f(t_{1..T})_s/\partial t_u=0$。等价地，$f(t_{1..T})_s=f(t_{1..s})_s$（整段前向的第 $s$ 位，等于只给前缀时的最后一位）。
 
-**引理 1（逐位置组件）**：以下组件对位置 $s$ 的输出只依赖同一位置的输入，因此不引入跨位置依赖：嵌入、正弦位置编码、RoPE、RMSNorm/LayerNorm、SwiGLU、MoE 路由与专家、输出投影。
+**引理 1（逐位置组件）**：以下组件对位置 $s$ 的输出只依赖同一位置的输入，因此不引入跨位置依赖：嵌入、正弦位置编码、RoPE、RMSNorm/LayerNorm、SwiGLU、MoE 路由打分与专家计算、输出投影。
 
 **引理 2（补零 FFT 卷积是因果的）**：设 $\tilde u,\tilde k\in\mathbb R^N$ 是 $u_{0..T-1}$ 和 $k_{0..T-1}$ 补零到长度 $N\ge 2T-1$ 的结果，则对 $t<T$：
 
@@ -310,7 +323,7 @@ $$
 
 实现取 $N=2^{\lceil\log_2(2T-1)\rceil}$，卷积核截断为前 $T$ 项。所以混合层输出的第 $t$ 位只依赖 $u_{\le t}$；短卷积在左侧补零，同样是因果的。
 
-**引理 3（自生成门控）**：$\bar x_s=\frac1s\sum_{u\le s}x_u$ 只依赖前缀，所以 $g_{\cdot,s}$ 和自生成分支在位置 $s$ 的输出都是因果的。
+**引理 3（序列门控）**：$\bar x_s=\frac1s\sum_{u\le s}x_u$ 只依赖前缀，所以 $g_{\cdot,s}$ 和自生成分支在位置 $s$ 的输出都是因果的。MoE shared expert 的融合门控使用同一个累积均值，同理。
 
 **引理 4（左旋平滑）**：
 
@@ -319,11 +332,13 @@ $$
 
 所以在当前序列内是因果的。训练时存在跨 batch 的耦合，但它不传递同一序列中未来 token 的信息。
 
+**引理 5（MoE 容量）**：位置 $t$ 的分配名次 $r$ 只统计同一序列中位置 $\le t$ 的路由结果，$C_t$ 只依赖 $t$，所以"是否保留"只依赖前缀，与序列总长和同批的其他序列无关。
+
 **定理 1**：在 `decoder_only=True` 下，当前 APT（任意组合 `token_mixer ∈ {attention, fft}`、`use_rope`、`norm_position`、`use_left_spin`、`use_autopoietic`、`use_moe`）满足自回归因果性。
 
 *证明*：
 
-- 每层的跨位置计算只出现在以下三处：带因果掩码的注意力 $A$（§2.2）、自生成门控（引理 3）、FFT 混合（引理 2）。
+- 每层的跨位置计算只出现在以下四处：带因果掩码的注意力 $A$（§2.2）、序列门控（引理 3）、FFT 混合（引理 2）、MoE 容量（引理 5）。
 - 其余组件都是逐位置的（引理 1、引理 4）。
 - 因果函数的复合仍是因果函数，层间连接 $\sum_j c_{ij}h_j$ 也是逐位置的线性组合。∎
 
@@ -556,7 +571,6 @@ APT 的参数量和 FLOPs 是对照组的 1.87 倍，却在所有因果指标上
 
 **代码层面的待办**：
 
-- `moe_capacity_factor` 是无效配置（§2.1）。
 - quickcook 中 APT 的默认值仍是 post-norm、不用 RoPE。为了保证旧命令的结构不变，本文没有修改默认值。
 
 ---
@@ -589,7 +603,7 @@ python -m apt.trainops.scripts.pretrain_quickcook --output-dir <out> --model-arc
 
 # 测试
 python -m pytest -q tests/test_fft_mixer.py tests/test_rope_wiring.py tests/test_left_spin_inference.py \
-  tests/test_causal_gate.py tests/test_covariance.py
+  tests/test_causal_gate.py tests/test_covariance.py tests/test_left_spin_params.py tests/test_moe_capacity.py
 ```
 
 集群上的检查点与日志：`/work/twsuday816/fft_long_runs/{,arxiv/,fair/}`，`/work/twsuday816/fft_{long,arxiv,fair}_<作业号>.{out,err}`。泄漏检查与留出评估脚本（`leak_check.py`、`leak_fair.py`：取 arXiv 数据流第 4000 篇之后的文档，改动后半段 token 比较前半段 logits）尚未纳入仓库。
