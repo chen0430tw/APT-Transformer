@@ -296,7 +296,8 @@ def run_train_command(args):
             logger=logger,
             resource_monitor=resource_monitor,
             tokenizer_type=args.tokenizer_type,
-            language=args.model_language
+            language=args.model_language,
+            token_mixer=getattr(args, 'token_mixer', None) or 'attention'
         )
 
         # 创建可视化
@@ -366,7 +367,8 @@ def run_train_custom_command(args):
             max_samples=args.max_samples,
             tokenizer=tokenizer,
             language=detected_language,
-            custom_texts=custom_texts
+            custom_texts=custom_texts,
+            token_mixer=getattr(args, 'token_mixer', None) or 'attention'
         )
         return 0 if model else 1
     except Exception as e:
@@ -798,7 +800,8 @@ def run_estimate_command(args):
             return 1
         tokenizer, language = get_appropriate_tokenizer(
             texts, tokenizer_type=args.tokenizer_type, language=args.model_language)
-        model_config = default_train_config(tokenizer.vocab_size, args.learning_rate)
+        model_config = default_train_config(tokenizer.vocab_size, args.learning_rate,
+                                            getattr(args, 'token_mixer', None) or 'attention')
 
         estimator = TrainingTimeEstimator(
             model_config=model_config,

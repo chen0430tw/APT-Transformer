@@ -208,7 +208,10 @@ def get_training_texts():
 # apt train / train-custom 用的模型配置; 时间估算 (apt estimate) 也用它, 保证估的是同一个模型
 TRAIN_MAX_SEQ_LEN = 128
 
-def default_train_config(vocab_size, learning_rate=3e-5):
+def default_train_config(vocab_size, learning_rate=3e-5, token_mixer="attention"):
+    """token_mixer: "attention" = 自注意力; "fft" = 因果 FFT 长卷积 (apt/model/layers/fft_mixer.py)"""
+    if token_mixer not in ("attention", "fft"):
+        raise ValueError(f"token_mixer 只能是 attention / fft, 收到 {token_mixer!r}")
     return APTConfig(
         vocab_size=vocab_size,
         d_model=768,
@@ -221,7 +224,8 @@ def default_train_config(vocab_size, learning_rate=3e-5):
         epsilon=2.0,
         alpha=0.001,
         beta=0.001,
-        base_lr=learning_rate
+        base_lr=learning_rate,
+        token_mixer=token_mixer,  # 随 config.json 保存, 加载时按同样结构建模
     )
 
 
@@ -230,7 +234,8 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
                 tokenizer_type=None, language=None, texts=None, tokenizer=None,
                 # Training guard parameters
                 enable_guard=True, max_steps=None, max_time_hours=None,
-                early_stopping_patience=None, guard_verbose=True):
+                early_stopping_patience=None, guard_verbose=True,
+                token_mixer="attention"):
     """训练模型的主函数（带训练保护）"""
     # 设置随机种子
     set_seed(42)
@@ -332,7 +337,9 @@ def train_model(epochs=20, batch_size=8, learning_rate=3e-5, save_path="apt_mode
     )
 
     debug_print("创建模型配置...")
-    config = default_train_config(tokenizer.vocab_size, learning_rate)
+    config = default_train_config(tokenizer.vocab_size, learning_rate, token_mixer)
+    if token_mixer != "attention":
+        info_print(f"token 混合层: {token_mixer}")
     
     debug_print("初始化模型...")
     model = APTLargeModel(config).to(device)

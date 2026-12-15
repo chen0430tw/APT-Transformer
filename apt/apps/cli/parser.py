@@ -89,6 +89,10 @@ Examples:
     training_group.add_argument('--learning-rate', type=float, default=3e-5, 
                                help='Learning rate (default: 3e-5)')
 
+    training_group.add_argument('--token-mixer', choices=['attention', 'fft'], default=None,
+                               help='Token mixing layer: attention (default) or fft '
+                                    '(causal FFT long convolution, faster for long sequences)')
+
     training_group.add_argument('--save-path', type=str, default="apt_model", 
                                help='Model save path (default: "apt_model")')
 

@@ -100,13 +100,15 @@ class APTConfig:
         self.tokenizer_type = tokenizer_type
         self.language = language
         
-        # 添加任何额外参数
+        # 添加任何额外参数 (记下名字, to_dict 时一起保存, 如 token_mixer / norm_position)
+        self._extra_keys = list(kwargs)
         for key, value in kwargs.items():
             setattr(self, key, value)
     
     def to_dict(self):
         """将配置转换为字典"""
-        return {
+        extra = {k: getattr(self, k) for k in getattr(self, '_extra_keys', [])}
+        return {**extra,
             'vocab_size': self.vocab_size,
             'd_model': self.d_model,
             'd_ff': self.d_ff,

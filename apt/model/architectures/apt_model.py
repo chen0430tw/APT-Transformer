@@ -1265,6 +1265,8 @@ class APTDecoderLayer(_NormPositionMixin, nn.Module):
         moe_noisy_gating: bool = True,
         causal_gate: bool = True,  # 序列级门控只看当前位置及之前
         pre_norm: bool = False,  # True = x + f(norm(x)); False = norm(x + f(x)) (原写法)
+        token_mixer: str = "attention",  # "fft" = 用因果 FFT 长卷积替换自注意力 (apt/model/layers/fft_mixer.py)
+        max_seq_len: int = 2048,         # token_mixer="fft" 时卷积核长度
     ):
         super().__init__()
         self._init_norm_position(pre_norm)
@@ -1276,25 +1278,31 @@ class APTDecoderLayer(_NormPositionMixin, nn.Module):
         if ffn_ratio is not None:
             dim_feedforward = round(d_model * ffn_ratio)
 
-        # 自注意力层(掩码)
-        self.self_attn = AutopoieticAttention(
-            embed_dim=d_model,
-            num_heads=nhead,
-            dropout=dropout,
-            eps=eps,
-            alpha=alpha,
-            init_tau=init_tau,
-            sr_ratio=sr_ratio,
-            use_autopoietic=use_autopoietic,
-            batch_first=batch_first,
-            use_dbc_dac=use_dbc_dac,
-            rank_ratio_proj=rank_ratio_proj,
-            rank_ratio_res=rank_ratio_res,
-            dbc_threshold=dbc_threshold,
-            dbc_iterations=dbc_iterations,
-            use_rope=use_rope,
-            causal_gate=causal_gate,
-        )
+        # 自注意力层(掩码), 或因果 FFT 混合层
+        if token_mixer == "fft":
+            from apt.model.layers.fft_mixer import FFTTokenMixer
+            self.self_attn = FFTTokenMixer(d_model, max_len=max_seq_len, dropout=dropout, batch_first=batch_first)
+        elif token_mixer == "attention":
+            self.self_attn = AutopoieticAttention(
+                embed_dim=d_model,
+                num_heads=nhead,
+                dropout=dropout,
+                eps=eps,
+                alpha=alpha,
+                init_tau=init_tau,
+                sr_ratio=sr_ratio,
+                use_autopoietic=use_autopoietic,
+                batch_first=batch_first,
+                use_dbc_dac=use_dbc_dac,
+                rank_ratio_proj=rank_ratio_proj,
+                rank_ratio_res=rank_ratio_res,
+                dbc_threshold=dbc_threshold,
+                dbc_iterations=dbc_iterations,
+                use_rope=use_rope,
+                causal_gate=causal_gate,
+            )
+        else:
+            raise ValueError(f"token_mixer 只能是 attention / fft, 收到 {token_mixer!r}")
 
         # 编码器-解码器注意力层（cross-attn 不加 RoPE，位置已由 self-attn 编码）
         self.build_cross_attn = build_cross_attn
@@ -1695,6 +1703,11 @@ class APTModel(nn.Module):
         if norm_position not in ("pre", "post"):
             raise ValueError(f"norm_position 只能是 pre / post, 收到 {norm_position!r}")
         pre_norm = norm_position == "pre"
+        token_mixer = getattr(config, "token_mixer", "attention")
+        if token_mixer not in ("attention", "fft"):
+            raise ValueError(f"token_mixer 只能是 attention / fft, 收到 {token_mixer!r}")
+        if token_mixer == "fft" and not bool(getattr(config, "decoder_only", True)):
+            raise ValueError("token_mixer='fft' 是因果混合, 只用于 decoder_only=True 的语言模型")
         use_dbc_dac = getattr(config, "use_dbc_dac", False)
         rank_ratio_proj = getattr(config, "rank_ratio_proj", 0.1)
         rank_ratio_res = getattr(config, "rank_ratio_res", 0.05)
@@ -1800,7 +1813,9 @@ class APTModel(nn.Module):
                     moe_shared_expert=moe_shared_expert,
                     moe_noisy_gating=moe_noisy_gating,
                     causal_gate=gate_mode == "causal",
-                    pre_norm=pre_norm)
+                    pre_norm=pre_norm,
+                    token_mixer=token_mixer,
+                    max_seq_len=config.max_seq_len)
             )
         
         # 编码器和解码器

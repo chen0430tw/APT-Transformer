@@ -471,7 +471,7 @@ def split_dataset(texts: List[str], train_ratio: float = 0.8, val_ratio: float =
 def train_with_external_data(data_path=None, epochs=10, batch_size=8,
                             learning_rate=3e-5, save_path="apt_model_custom",
                             max_samples=None, tokenizer=None, language=None,
-                            logger=None, custom_texts=None):
+                            logger=None, custom_texts=None, token_mixer="attention"):
     """
     使用外部数据文件或已加载的文本数据训练模型。
     
@@ -560,7 +560,8 @@ def train_with_external_data(data_path=None, epochs=10, batch_size=8,
             save_path=save_path,
             logger=local_logger,
             tokenizer=tokenizer,
-            language=language
+            language=language,
+            token_mixer=token_mixer
         )
         
     except Exception as e:
