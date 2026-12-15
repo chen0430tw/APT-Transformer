@@ -281,7 +281,8 @@ MODEL_REGISTRY: Dict[str, Tuple[str, str]] = {
 
 def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
                  num_layers: int, max_seq_len: int, decoder_only_weights: bool = False,
-                 norm_position: str = "post", token_mixer: str = "attention") -> nn.Module:
+                 norm_position: str = "post", token_mixer: str = "attention",
+                 use_rope: bool = False) -> nn.Module:
     """
     根据架构名称创建模型。
 
@@ -291,6 +292,7 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
         这些在 LM 训练里从不参与前向); 默认 False 是旧结构, 旧检查点按它保存。
     norm_position: 仅 APT。"post" = norm(x + f(x)) (原写法); "pre" = x + f(norm(x))。
     token_mixer: 仅 APT。"attention" = 自注意力; "fft" = 因果 FFT 长卷积 (apt/model/layers/fft_mixer.py)。
+    use_rope: 仅 APT。自注意力加旋转位置编码 (token_mixer="fft" 时不起作用)。
     """
     if decoder_only_weights and arch != "apt":
         raise ValueError(f"decoder_only_weights 只支持 --model-arch apt, 当前 {arch}")
@@ -298,6 +300,8 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
         raise ValueError(f"norm_position={norm_position!r} 只支持 --model-arch apt, 当前 {arch}")
     if token_mixer != "attention" and arch != "apt":
         raise ValueError(f"token_mixer={token_mixer!r} 只支持 --model-arch apt, 当前 {arch}")
+    if use_rope and arch != "apt":
+        raise ValueError(f"use_rope 只支持 --model-arch apt, 当前 {arch}")
     if arch not in MODEL_REGISTRY:
         raise ValueError(
             f"未知模型架构: {arch}, 可选: {list(MODEL_REGISTRY.keys())}"
@@ -321,6 +325,7 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
             **({"decoder_only_weights": True} if decoder_only_weights else {}),
             **({"norm_position": norm_position} if norm_position != "post" else {}),
             **({"token_mixer": token_mixer} if token_mixer != "attention" else {}),
+            **({"use_rope": True} if use_rope else {}),
         )
         model = model_cls(config)
     elif arch == "gpt5":
@@ -439,7 +444,8 @@ def create_model_from_config(mc: dict) -> nn.Module:
     return create_model(mc["arch"], mc["vocab_size"], mc["d_model"], mc["num_heads"], mc["num_layers"],
                         mc["max_seq_len"], decoder_only_weights=bool(mc.get("decoder_only_weights", False)),
                         norm_position=mc.get("norm_position", "post"),
-                        token_mixer=mc.get("token_mixer", "attention"))
+                        token_mixer=mc.get("token_mixer", "attention"),
+                        use_rope=bool(mc.get("use_rope", False)))
 
 
 # ============================================================================
@@ -4535,6 +4541,9 @@ def parse_args():
     parser.add_argument("--token-mixer", choices=["attention", "fft"], default="attention",
                         help="APT 的 token 混合层: attention = 自注意力 (原写法); fft = 因果 FFT 长卷积, "
                              "O(T log T), 序列 >= 2K 时比注意力快。--resume 时一律按检查点, 此选项无效")
+    parser.add_argument("--rope", action="store_true",
+                        help="APT 自注意力加旋转位置编码 (RoPE)。8 层实测: 与 --norm-position pre 一起用, "
+                             "注意力才能正常学会按位置取信息。--resume 时一律按检查点, 此选项无效")
 
     # --- 训练超参 ---
     parser.add_argument("--epochs", type=int, default=1, help="训练轮数")
@@ -4955,6 +4964,11 @@ def main():
         _token_mixer = (_resume_ckpt.get("model_config") or {}).get("token_mixer", "attention")
     else:
         _token_mixer = args.token_mixer
+    # RoPE: 续训按检查点; 旧检查点没有这一项 = 不用
+    if _resume_ckpt is not None:
+        _use_rope = bool((_resume_ckpt.get("model_config") or {}).get("use_rope", False))
+    else:
+        _use_rope = bool(args.rope)
     model = create_model(
         arch=args.model_arch,
         vocab_size=tokenizer.vocab_size,
@@ -4965,12 +4979,14 @@ def main():
         decoder_only_weights=_decoder_only_weights,
         norm_position=_norm_position,
         token_mixer=_token_mixer,
+        use_rope=_use_rope,
     )
     if rank == 0 and args.model_arch == "apt":
         logger.info("APT 结构: " + ("只建 decoder-only 用到的权重" if _decoder_only_weights
                                     else "旧结构 (含不参与前向的 encoder 层和 cross-attn)")
                     + f", 层内归一化 {_norm_position}-norm"
-                    + (f", token 混合 {_token_mixer}" if _token_mixer != "attention" else ""))
+                    + (f", token 混合 {_token_mixer}" if _token_mixer != "attention" else "")
+                    + (", RoPE" if _use_rope else ""))
 
     # --- 协变结构: 检查点里记录了协变改造后的结构时先照着改, 否则权重形状对不上 ---
     _cov_spec = (_resume_ckpt.get("model_config") or {}).get("covariance_structure") if _resume_ckpt else None
@@ -5375,6 +5391,7 @@ def main():
             **({"decoder_only_weights": True} if _decoder_only_weights else {}),
             **({"norm_position": _norm_position} if _norm_position != "post" else {}),
             **({"token_mixer": _token_mixer} if _token_mixer != "attention" else {}),
+            **({"use_rope": True} if _use_rope else {}),
             **({"covariance_structure": _cov_spec} if _cov_spec else {}),
         },
         covariance_config=_cov_config,

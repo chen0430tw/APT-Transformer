@@ -1703,6 +1703,7 @@ class APTModel(nn.Module):
         if norm_position not in ("pre", "post"):
             raise ValueError(f"norm_position 只能是 pre / post, 收到 {norm_position!r}")
         pre_norm = norm_position == "pre"
+        use_rope = bool(getattr(config, "use_rope", False))  # 自注意力的旋转位置编码
         token_mixer = getattr(config, "token_mixer", "attention")
         if token_mixer not in ("attention", "fft"):
             raise ValueError(f"token_mixer 只能是 attention / fft, 收到 {token_mixer!r}")
@@ -1814,6 +1815,7 @@ class APTModel(nn.Module):
                     moe_noisy_gating=moe_noisy_gating,
                     causal_gate=gate_mode == "causal",
                     pre_norm=pre_norm,
+                    use_rope=use_rope,
                     token_mixer=token_mixer,
                     max_seq_len=config.max_seq_len)
             )
