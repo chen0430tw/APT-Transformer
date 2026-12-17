@@ -276,6 +276,8 @@ MODEL_REGISTRY: Dict[str, Tuple[str, str]] = {
     "annotated-transformer": (
         "apt.model.architectures.annotated_transformer", "AnnotatedTransformerLM"
     ),
+    # APT 对照组: GPT-2 结构 (pre-norm LayerNorm + GELU + 可学习位置嵌入)
+    "gpt2": ("apt.model.architectures.gpt2_model", "GPT2LM"),
 }
 
 
@@ -421,6 +423,15 @@ def create_model(arch: str, vocab_size: int, d_model: int, num_heads: int,
         )
     elif arch == "annotated-transformer":
         # 原文超参: d_ff = 4 * d_model (2048 @ 512), dropout 0.1, 嵌入与输出投影共享
+        model = model_cls(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            num_heads=num_heads,
+            num_layers=num_layers,
+            max_seq_len=max_seq_len,
+        )
+    elif arch == "gpt2":
+        # GPT-2: d_ff = 4 * d_model, dropout 0.1, 位置嵌入长度 = max_seq_len, 嵌入与输出投影共享
         model = model_cls(
             vocab_size=vocab_size,
             d_model=d_model,
@@ -4082,7 +4093,7 @@ class QuickCookTrainer:
     # arch -> forward 签名分组（按 MODEL_REGISTRY key，不依赖类名）
     # torch.compile 会改变 type().__name__，所以必须用 model_config["arch"] 分流
     _ARCH_TEXT_IDS  = {"gpt4o", "gpto3"}
-    _ARCH_INPUT_IDS = {"gpt5", "claude4", "kimi25", "standard-transformer", "annotated-transformer"}
+    _ARCH_INPUT_IDS = {"gpt5", "claude4", "kimi25", "standard-transformer", "annotated-transformer", "gpt2"}
     _ARCH_POSITIONAL = {"oscillator", "transformer"}
     # 其余（apt, apt-lite）走 src_tokens/tgt_tokens
 
@@ -4096,7 +4107,8 @@ class QuickCookTrainer:
           arch gpt4o / gpto3           → base_model(text_ids=input_ids)
           arch gpt5 / claude4 /
                standard-transformer /
-               annotated-transformer  → base_model(input_ids=input_ids)
+               annotated-transformer /
+               gpt2                   → base_model(input_ids=input_ids)
           arch oscillator              → base_model(input_ids)          positional
           arch transformer             → base_model(input_ids, causal=True)
           arch apt / apt-lite          → base_model(src_tokens=, tgt_tokens=)
@@ -4525,7 +4537,7 @@ def parse_args():
                         choices=list(MODEL_REGISTRY.keys()),
                         help="模型架构 (默认 apt). "
                              "可选: apt, apt-lite, gpt4o, gpt5, claude4, gpto3, standard-transformer, "
-                             "annotated-transformer (APT 对照组)")
+                             "annotated-transformer / gpt2 (APT 对照组)")
     parser.add_argument("--d-model", type=int, default=768, help="模型维度")
     parser.add_argument("--num-heads", type=int, default=12, help="注意力头数")
     parser.add_argument("--num-layers", type=int, default=12, help="层数")
