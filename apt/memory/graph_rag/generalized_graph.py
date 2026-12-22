@@ -206,6 +206,9 @@ class GeneralizedGraph:
     def get_coboundary(self, dimension: int, cell_id: str) -> Set[str]:
         """获取细胞的上边界 (哪些细胞以它为边界)"""
         coboundary = set()
+        if dimension >= self.max_dimension:
+            # 最高维细胞没有上边界（self.cells 中不存在 max_dimension+1 这一层）
+            return coboundary
         for cid, cell in self.cells[dimension + 1].items():
             if cell_id in cell.boundary:
                 coboundary.add(cid)
@@ -283,18 +286,37 @@ class GeneralizedGraph:
         cell_to_idx_p = {cid: i for i, cid in enumerate(cells_p)}
         cell_to_idx_pm1 = {cid: i for i, cid in enumerate(cells_pm1)}
         
-        # 构建稀疏矩阵
+        # 构建稀疏矩阵（带取向 τ = ±1）
+        # 不带取向时 L_0 = B_1 B_1^T = D + A（无符号拉普拉斯），Betti 数在
+        # 含奇环的图上出错（三角形得到 β=[0,0,0]）。
+        B_lower = self.compute_incidence_matrix(dimension - 1).tocsc() if dimension >= 2 else None
         rows, cols, data = [], [], []
-        
+        unclosed = []
+
         for j, cid in enumerate(cells_p):
             cell = self.get_cell(dimension, cid)
-            for boundary_id in cell.boundary:
-                i = cell_to_idx_pm1[boundary_id]
-                # 简化: 使用 +1 表示边界关系
-                # 完整实现需要考虑取向τ (±1)
+            b_ids = sorted(cell.boundary)
+            b_idx = [cell_to_idx_pm1[b] for b in b_ids]
+
+            if dimension == 1:
+                signs = self._orient_edge(b_idx)
+            else:
+                signs = self._orient_cell(b_idx, B_lower)
+                if signs is None:
+                    unclosed.append(cid)
+                    signs = [1.0] * len(b_idx)
+
+            for i, s in zip(b_idx, signs):
                 rows.append(i)
                 cols.append(j)
-                data.append(1.0)
+                data.append(s)
+
+        if unclosed:
+            logger.warning(
+                f"B_{dimension}: {len(unclosed)} 个 {dimension}-细胞的边界不闭合 "
+                f"(∂∘∂≠0，如 {unclosed[0]})，无法定向，取向按 +1 处理；"
+                f"这些细胞相关的 β_{dimension-1}/β_{dimension} 不具拓扑意义"
+            )
         
         n_rows = len(cells_pm1)
         n_cols = len(cells_p)
@@ -309,8 +331,66 @@ class GeneralizedGraph:
         
         return B
     
+    @staticmethod
+    def _orient_edge(b_idx: List[int]) -> List[float]:
+        """
+        1-细胞取向: 边界 {u, v}（按 ID 排序）记为 v - u，即 [-1, +1]。
+        取向的选择不影响 L_0 = B_1 B_1^T = D - A 和 Betti 数。
+        自环（边界只有一个点）: ∂ = u - u = 0。
+        """
+        if len(b_idx) == 2:
+            return [-1.0, 1.0]
+        if len(b_idx) == 1:
+            return [0.0]
+        # 超边（>2 个端点）没有标准的链复形取向，保持 +1
+        return [1.0] * len(b_idx)
+
+    @staticmethod
+    def _orient_cell(b_idx: List[int], B_lower: sp.spmatrix) -> Optional[List[float]]:
+        """
+        p≥2 细胞取向: 为每个边界 (p-1)-细胞选符号 s_k，使 ∂_{p-1}(Σ s_k e_k) = 0。
+
+        闭合边界上每个 (p-2)-面恰好被两个边界细胞共享，约束
+            s_a·B[v,a] + s_b·B[v,b] = 0
+        沿共享面 BFS 传播符号。若某个面被 ≠2 个边界细胞覆盖或约束矛盾，
+        说明边界不闭合（不是合法的 p-细胞），返回 None。
+        """
+        sub = B_lower[:, b_idx].tocsr()
+        face_members: Dict[int, List[Tuple[int, float]]] = {}
+        coo = sub.tocoo()
+        for v, k, val in zip(coo.row, coo.col, coo.data):
+            if val != 0:
+                face_members.setdefault(int(v), []).append((int(k), float(val)))
+
+        m = len(b_idx)
+        adj: Dict[int, List[Tuple[int, float]]] = {k: [] for k in range(m)}
+        for members in face_members.values():
+            if len(members) != 2:
+                return None
+            (a, va), (b, vb) = members
+            # s_b = -s_a·va/vb
+            adj[a].append((b, -va / vb))
+            adj[b].append((a, -vb / va))
+
+        signs: List[Optional[float]] = [None] * m
+        for start in range(m):
+            if signs[start] is not None:
+                continue
+            signs[start] = 1.0
+            queue = [start]
+            while queue:
+                a = queue.pop()
+                for b, ratio in adj[a]:
+                    want = signs[a] * ratio
+                    if signs[b] is None:
+                        signs[b] = want
+                        queue.append(b)
+                    elif signs[b] != want:
+                        return None
+        return signs
+
     # ==================== 工具方法 ====================
-    
+
     def _invalidate_cache(self):
         """清除缓存"""
         self.incidence_matrices.clear()
@@ -405,14 +485,13 @@ class GeneralizedGraph:
             gg.add_cell(0, node)
         
         # 添加1-细胞 (边)
+        # 每条边只建一个 1-细胞：边界是无序集合 {src, tgt}，正反两个方向的细胞
+        # 边界完全相同，旧实现为无向边再加一条反向细胞，相当于每条边变成二重边，
+        # 每对凭空多出一个 1-环（三角形算出 β_1=4 而非 1）。方向记在属性里。
         for i, (src, tgt) in enumerate(edges):
             edge_id = f"e{i}_{src}->{tgt}"
-            gg.add_cell(1, edge_id, boundary_cells={src, tgt})
-            
-            if not directed:
-                # 无向图: 添加反向边
-                edge_id_rev = f"e{i}_{tgt}->{src}"
-                gg.add_cell(1, edge_id_rev, boundary_cells={tgt, src})
+            gg.add_cell(1, edge_id, boundary_cells={src, tgt},
+                        attributes={'source': src, 'target': tgt, 'directed': directed})
         
         return gg
     

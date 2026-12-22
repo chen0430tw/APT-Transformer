@@ -44,8 +44,8 @@ class HodgeLaplacian:
         # Laplacian缓存 {dimension: L_p}
         self.laplacians: Dict[int, sp.spmatrix] = {}
         
-        # 谱缓存 {dimension: (eigenvalues, eigenvectors)}
-        self.spectra: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}
+        # 谱缓存 {(dimension, k, which): (eigenvalues, eigenvectors)}
+        self.spectra: Dict[Tuple[int, int, str], Tuple[np.ndarray, np.ndarray]] = {}
         
         # Betti数缓存
         self.betti_numbers: Optional[List[int]] = None
@@ -77,24 +77,28 @@ class HodgeLaplacian:
     
     def codifferential(self, dimension: int) -> sp.spmatrix:
         """
-        余微分算子 δ_p: C^p -> C^{p-1}
-        
-        δ_p = B_p (关联矩阵)
-        
+        余微分算子 δ_p: C^{p+1} -> C^p，δ_p = d_p^T = B_{p+1}
+
+        约定：δ_p 是 d_p 的伴随（同下标），这样 README 中的
+            L_p = d_{p-1} δ_{p-1} + δ_p d_p
+        两项都是 C^p -> C^p：
+            d_{p-1} δ_{p-1} = B_p^T B_p,   δ_p d_p = B_{p+1} B_{p+1}^T
+        Hodge 分解 x = d_{p-1}α + δ_p β + h 中 δ_p β 也落在 C^p。
+        （旧实现返回 B_p，即 δ_{p-1}，下标错一位导致上面两处矩阵乘法维度不匹配。）
+
         Args:
             dimension: 维度p
-        
+
         Returns:
-            稀疏矩阵
+            稀疏矩阵, shape = (|I_p|, |I_{p+1}|)
         """
-        if dimension == 0:
-            # 0维没有余微分
-            n = len(self.gg.get_all_cell_ids(0))
-            return sp.csr_matrix((0, n))
-        
-        B_p = self.gg.compute_incidence_matrix(dimension)
-        delta_p = B_p
-        
+        if dimension >= self.gg.max_dimension:
+            # 最高维没有 (p+1)-细胞，余微分为空映射
+            n = len(self.gg.get_all_cell_ids(dimension))
+            return sp.csr_matrix((n, 0))
+
+        delta_p = self.gg.compute_incidence_matrix(dimension + 1)
+
         logger.debug(f"余微分 δ_{dimension}: shape={delta_p.shape}")
         return delta_p
     
@@ -124,7 +128,7 @@ class HodgeLaplacian:
         
         logger.info(f"计算 L_{dimension} Hodge-Laplacian...")
         
-        # 第一项: d_{p-1} δ_{p-1}
+        # 第一项: d_{p-1} δ_{p-1}  (= B_p^T B_p)
         if dimension > 0:
             d_pm1 = self.exterior_derivative(dimension - 1)
             delta_pm1 = self.codifferential(dimension - 1)
@@ -133,7 +137,7 @@ class HodgeLaplacian:
             n = len(self.gg.get_all_cell_ids(0))
             term1 = sp.csr_matrix((n, n))
         
-        # 第二项: δ_p d_p
+        # 第二项: δ_p d_p  (= B_{p+1} B_{p+1}^T)
         if dimension < self.gg.max_dimension:
             delta_p = self.codifferential(dimension)
             d_p = self.exterior_derivative(dimension)
@@ -189,7 +193,7 @@ class HodgeLaplacian:
         
         Args:
             dimension: 维度p
-            k: 计算前k个特征值 (None=全部)
+            k: 计算前k个特征值 (None=前20个；上限 n-1)
             which: 'SM'(最小) 'LM'(最大) 'SA'(代数最小)
         
         Returns:
@@ -197,59 +201,150 @@ class HodgeLaplacian:
             eigenvalues: shape (k,)
             eigenvectors: shape (n, k)
         """
-        if dimension in self.spectra:
-            return self.spectra[dimension]
-        
         L_p = self.compute_laplacian(dimension)
         n = L_p.shape[0]
-        
+
         if n == 0:
             return np.array([]), np.array([]).reshape(0, 0)
-        
+
         # 自动选择k
+        # 上限保持 n-1（旧实现的语义）：_query_spectral 用最小 k 个特征向量做低通投影，
+        # k=n 时是完整基，投影等于恒等映射，查询只返回查询节点自身
         if k is None:
-            k = min(20, n - 1)  # 默认计算前20个
-        k = min(k, n - 1)
-        
-        if k <= 0:
-            return np.array([0.0]), np.eye(n)
-        
+            k = 20  # 默认计算前20个
+        k = max(1, min(k, n - 1)) if n > 1 else 1
+
+        # 缓存键包含 k 和 which：旧实现只按维度缓存，先请求 k=10 后再请求 k=15
+        # 拿到的仍是 10 个特征值
+        cache_key = (dimension, k, which)
+        if cache_key in self.spectra:
+            return self.spectra[cache_key]
+
         logger.info(f"计算 L_{dimension} 的谱: k={k}, which={which}")
-        
-        try:
-            # 使用稀疏特征值求解器
-            eigenvalues, eigenvectors = spla.eigsh(
-                L_p.astype(np.float64),
-                k=k,
-                which=which,
-                return_eigenvectors=True
-            )
-            
-            # 排序 (从小到大)
-            idx = np.argsort(eigenvalues)
-            eigenvalues = eigenvalues[idx]
-            eigenvectors = eigenvectors[:, idx]
-            
-            self.spectra[dimension] = (eigenvalues, eigenvectors)
-            
-            logger.info(
-                f"谱计算完成: "
-                f"λ_min={eigenvalues[0]:.6f}, "
-                f"λ_max={eigenvalues[-1]:.6f}"
-            )
-            
-        except Exception as e:
-            logger.error(f"谱计算失败: {e}")
-            # 回退到密集计算 (小规模)
-            if n < 100:
-                L_dense = L_p.toarray()
-                eigenvalues, eigenvectors = np.linalg.eigh(L_dense)
-                self.spectra[dimension] = (eigenvalues, eigenvectors)
+
+        L64 = sp.csr_matrix(L_p, dtype=np.float64)
+        if which in ('SM', 'SA'):
+            eigenvalues, eigenvectors = self._smallest_eigs(L64, k)
+        elif which == 'LM':
+            if n <= 2000:
+                ev, V = np.linalg.eigh(L64.toarray())
+                eigenvalues, eigenvectors = ev[-k:], V[:, -k:]
             else:
-                raise
-        
+                eigenvalues, eigenvectors = spla.eigsh(L64, k=min(k, n - 1), which='LM')
+        else:
+            raise ValueError(f"不支持的 which={which!r}，可选 'SM' / 'SA' / 'LM'")
+
+        # 排序 (从小到大)
+        idx = np.argsort(eigenvalues)
+        eigenvalues = eigenvalues[idx]
+        eigenvectors = eigenvectors[:, idx]
+
+        self.spectra[cache_key] = (eigenvalues, eigenvectors)
+
+        logger.info(
+            f"谱计算完成: "
+            f"λ_min={eigenvalues[0]:.6f}, "
+            f"λ_max={eigenvalues[-1]:.6f}"
+        )
+
         return eigenvalues, eigenvectors
-    
+
+    # 稠密求解的块大小上限: n=4000 时 eigh 约 4s / 122MB（实测），再大改用迭代法
+    DENSE_LIMIT = 4000
+
+    @staticmethod
+    def _block_smallest(block: sp.spmatrix, k: int) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        单个连通块（对称半正定）的最小 min(k, m) 个特征对。
+
+        - m ≤ DENSE_LIMIT: 稠密 eigh，精确
+        - 更大: shift-invert + LOBPCG，即对 (L-σI)^{-1}（σ<0，splu 分解）用块方法求最大特征值。
+          实测两类困难矩阵各自只有一种迭代法能处理:
+            * 知识图 L_1 主块（2995 阶，特征值 1 有上千重）: shift-invert ARPACK 58s 仍不收敛，
+              LOBPCG 2.3s 收敛（块方法不受重特征值影响）
+            * 3000 节点路径图（最小特征值间距 ~1e-6）: LOBPCG 500 步 46s 仍未达精度，
+              shift-invert 0.08s
+          两者组合在这两类上分别 5.2s / 0.8s，误差 < 1e-14；20000 节点路径图 22s。
+          未收敛时给出明确警告（返回的是当前最优估计）。
+        """
+        m = block.shape[0]
+        kb = min(k, m)
+        if m <= HodgeLaplacian.DENSE_LIMIT:
+            ev, V = np.linalg.eigh(block.toarray())
+            return ev[:kb], V[:, :kb]
+
+        import warnings
+        block = sp.csc_matrix(block, dtype=np.float64)
+        sigma = -1e-3 * max(1.0, float(np.abs(block.diagonal()).max()))
+        lu = spla.splu((block - sigma * sp.identity(m, format='csc')).tocsc())
+        op = spla.LinearOperator((m, m), matvec=lu.solve, matmat=lu.solve, dtype=np.float64)
+        X = np.random.default_rng(0).standard_normal((m, kb + 5))
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')  # 收敛性由下面的残差检查判断
+            mu, V = spla.lobpcg(op, X, largest=True, tol=1e-10, maxiter=300)
+        lam = sigma + 1.0 / mu
+        order = np.argsort(lam)[:kb]
+        lam, V = lam[order], V[:, order]
+
+        residual = float(np.abs(block @ V - V * lam).max())
+        if residual > 1e-6 * max(1.0, abs(sigma) * 1e3):
+            logger.warning(
+                f"{m} 阶块的特征值迭代未完全收敛 (残差 {residual:.1e})，"
+                f"返回当前最优估计"
+            )
+        return lam, V
+
+    @staticmethod
+    def _smallest_eigs(L: sp.csr_matrix, k: int) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        对称半正定稀疏矩阵的最小 k 个特征对。
+
+        L 按非零结构分块对角化（连通分量），每块独立求最小 min(k, 块大小) 个特征对，
+        再全局取最小 k 个（块对角矩阵的谱 = 各块谱的并，特征向量零填充到全局）。
+
+        直接对整矩阵调用 ARPACK 在本模块的 Laplacian 上会卡死: 知识三元组图的 L_2
+        恰为单位阵、L_1 有上千重特征值 1，Krylov 子空间退化，ARPACK 反复重启
+        （which='SM' 时 30001 次迭代不收敛）。
+        分块后这类矩阵多变成 1×1 / 小块；单块求解见 _block_smallest。
+        """
+        from scipy.sparse.csgraph import connected_components
+
+        n = L.shape[0]
+        n_comp, labels = connected_components(L, directed=False)
+        order = np.argsort(labels, kind='stable')
+        bounds = np.searchsorted(labels[order], np.arange(n_comp + 1))
+        sizes = np.diff(bounds)
+        diag = L.diagonal()
+
+        # 候选特征对: (特征值数组, 行索引, 局部特征向量矩阵 或 None 表示 1×1 块)
+        # 1×1 块的特征值即对角元，特征向量为单位向量，统一向量化处理
+        single_rows = order[bounds[:-1][sizes == 1]]
+        vals_list = [diag[single_rows]]
+        blocks: List[Tuple[np.ndarray, Optional[np.ndarray]]] = [(single_rows, None)]
+
+        for c in np.nonzero(sizes > 1)[0]:
+            idx = order[bounds[c]:bounds[c + 1]]
+            m = len(idx)
+            ev, V = HodgeLaplacian._block_smallest(L[idx][:, idx], k)
+            vals_list.append(ev)
+            blocks.append((idx, V))
+
+        # 全局取最小 k 个
+        all_vals = np.concatenate(vals_list)
+        owner = np.concatenate([np.full(len(v), i) for i, v in enumerate(vals_list)])
+        local = np.concatenate([np.arange(len(v)) for v in vals_list])
+        pick = np.argsort(all_vals, kind='stable')[:k]
+
+        eigenvalues = all_vals[pick]
+        eigenvectors = np.zeros((n, len(pick)))
+        for j, (o, l) in enumerate(zip(owner[pick], local[pick])):
+            rows, V = blocks[o]
+            if V is None:
+                eigenvectors[rows[l], j] = 1.0
+            else:
+                eigenvectors[rows, j] = V[:, l]
+        return eigenvalues, eigenvectors
+
     def get_smallest_nonzero_eigenvalue(
         self,
         dimension: int,
@@ -299,17 +394,97 @@ class HodgeLaplacian:
     
     # ==================== Betti数 (拓扑不变量) ====================
     
+    def combinatorial_laplacian(self, dimension: int) -> sp.csr_matrix:
+        """
+        不加权的组合 Hodge-Laplacian: L_p = B_p^T B_p + B_{p+1} B_{p+1}^T
+        
+        与 compute_laplacian(use_weights=False) 相同，但不进缓存
+        （laplacians 缓存的是加权版本，供谱推理使用）。Betti 数是拓扑不变量，
+        应与细胞权重无关，所以基于这个矩阵计算。
+        """
+        n = len(self.gg.get_all_cell_ids(dimension))
+        L = sp.csr_matrix((n, n))
+        if dimension > 0:
+            B_p = self.gg.compute_incidence_matrix(dimension)
+            L = L + B_p.T @ B_p
+        if dimension < self.gg.max_dimension:
+            B_p1 = self.gg.compute_incidence_matrix(dimension + 1)
+            L = L + B_p1 @ B_p1.T
+        L = sp.csr_matrix(L, dtype=np.float64)
+        L.eliminate_zeros()
+        return L
+    
+    @staticmethod
+    def _kernel_dim(L: sp.csr_matrix, tol: float, is_graph_laplacian: bool = False,
+                    max_k: int = 512) -> int:
+        """
+        精确计算对称半正定稀疏矩阵的零空间维数。
+        
+        L 按非零结构分块对角化（连通分量），逐块计算:
+        - 1×1 块: 对角元为 0 则贡献 1
+        - 连通图的 Laplacian (D-A) 块: 零空间恰为常向量，贡献 1
+        - 其余块 ≤ DENSE_LIMIT: 稠密 eigvalsh，数相对阈值以下的特征值
+        - 更大的块: _block_smallest 逐步加大 k 直到出现非零特征值；
+          零空间超过 max_k 维时给出警告并返回下界
+        """
+        from scipy.sparse.csgraph import connected_components
+        
+        n = L.shape[0]
+        if n == 0:
+            return 0
+        n_comp, labels = connected_components(L, directed=False)
+        order = np.argsort(labels, kind='stable')
+        bounds = np.searchsorted(labels[order], np.arange(n_comp + 1))
+        diag = L.diagonal()
+        
+        kernel = 0
+        for c in range(n_comp):
+            idx = order[bounds[c]:bounds[c + 1]]
+            m = len(idx)
+            if m == 1:
+                kernel += int(abs(diag[idx[0]]) <= tol)
+                continue
+            if is_graph_laplacian:
+                kernel += 1
+                continue
+            block = L[idx][:, idx]
+            scale = max(1.0, float(np.abs(block.diagonal()).max()))
+            if m <= HodgeLaplacian.DENSE_LIMIT:
+                ev = np.linalg.eigvalsh(block.toarray())
+                kernel += int(np.sum(ev <= tol * scale))
+                continue
+            # 大块: 逐步加大 k，直到求出的最小 k 个特征值里出现非零值
+            k = 16
+            while True:
+                ev, _ = HodgeLaplacian._block_smallest(block, k)
+                z = int(np.sum(ev <= tol * scale))
+                if z < len(ev) or len(ev) == m:
+                    kernel += z
+                    break
+                if k >= max_k:
+                    logger.warning(
+                        f"{m} 阶块的零空间维数 ≥ {z}，超过计算上限 {max_k}，"
+                        f"按 {z} 计入（Betti 数为下界）"
+                    )
+                    kernel += z
+                    break
+                k = min(k * 2, max_k)
+        return kernel
+    
     def compute_betti_numbers(self, tol: float = 1e-6) -> List[int]:
         """
         计算各维度Betti数 β_p
         
-        β_p = dim(ker L_p) = 第p个Betti数
+        β_p = dim(ker L_p) = 第p个Betti数（L_p 为不加权组合 Laplacian）
         
         物理意义:
         - β_0: 连通分支数
         - β_1: 独立环的数量 (循环数)
         - β_2: 空腔数量 (孔洞)
         - β_p: p维"洞"的数量
+        
+        注意: 只有 ∂∘∂=0（边界闭合）时 dim ker L_p 才等于同调群维数；
+        compute_incidence_matrix 会对不闭合的细胞给出警告。
         
         Returns:
             [β_0, β_1, ..., β_P]
@@ -320,33 +495,33 @@ class HodgeLaplacian:
         logger.info("计算Betti数...")
         
         betti_numbers = []
-        
+
+        # 所有 1-细胞都是普通边（≤2 个端点）时 B_1 是定向图的关联矩阵
+        plain_edges = self.gg.max_dimension >= 1 and all(
+            len(self.gg.get_cell(1, cid).boundary) <= 2
+            for cid in self.gg.get_all_cell_ids(1)
+        )
+        no_2_cells = self.gg.max_dimension < 2 or len(self.gg.get_all_cell_ids(2)) == 0
+
         for p in range(self.gg.max_dimension + 1):
-            L_p = self.compute_laplacian(p)
-            
-            if L_p.shape[0] == 0:
-                betti_numbers.append(0)
-                continue
-            
-            # 计算所有特征值
-            try:
-                # 小矩阵: 密集计算
-                if L_p.shape[0] < 100:
-                    eigenvalues = np.linalg.eigvalsh(L_p.toarray())
-                else:
-                    # 大矩阵: 稀疏计算 (估计)
-                    k = min(50, L_p.shape[0] - 1)
-                    eigenvalues, _ = spla.eigsh(L_p, k=k, which='SM')
-                
-                # 统计接近零的特征值数量
-                beta_p = np.sum(np.abs(eigenvalues) < tol)
+            if p == 1 and plain_edges and no_2_cells:
+                # 普通图: L_1 = B_1^T B_1，β_1 = |E| - rank(B_1) = |E| - |V| + β_0（圈秩，精确）。
+                # 这个零空间往往很大（随机图 3000 边时 β_1=1532），特征分解计数代价高
+                n_edges = len(self.gg.get_all_cell_ids(1))
+                n_nodes = len(self.gg.get_all_cell_ids(0))
+                beta_p = n_edges - n_nodes + betti_numbers[0]
                 betti_numbers.append(int(beta_p))
-                
                 logger.info(f"β_{p} = {beta_p}")
-                
-            except Exception as e:
-                logger.error(f"计算 β_{p} 失败: {e}")
-                betti_numbers.append(0)
+                continue
+
+            L_p = self.combinatorial_laplacian(p)
+
+            # L_0 在普通图时是图 Laplacian D-A，每个连通分量零空间恰为 1 维，无需特征分解
+            is_graph_lap = (p == 0 and plain_edges)
+
+            beta_p = self._kernel_dim(L_p, tol, is_graph_laplacian=is_graph_lap)
+            betti_numbers.append(int(beta_p))
+            logger.info(f"β_{p} = {beta_p}")
         
         self.betti_numbers = betti_numbers
         return betti_numbers
@@ -395,49 +570,34 @@ class HodgeLaplacian:
         logger.info(f"Hodge分解 (dim={dimension})")
         
         # 获取算子
-        d_pm1 = self.exterior_derivative(dimension - 1)
+        # d_{p-1}: C^{p-1} -> C^p, shape (|I_p|, |I_{p-1}|)
+        # δ_p    : C^{p+1} -> C^p, shape (|I_p|, |I_{p+1}|)
+        d_pm1 = self.exterior_derivative(dimension - 1) if dimension > 0 else None
         delta_p = self.codifferential(dimension)
-        L_p = self.compute_laplacian(dimension)
         
-        # 计算调和部分 (核空间投影)
-        eigenvalues, eigenvectors = self.compute_spectrum(dimension, k=20)
-        zero_mask = eigenvalues < 1e-6
-        harmonic_basis = eigenvectors[:, zero_mask]
+        def _project(A, x):
+            """x 在 im(A) 上的正交投影: A·argmin_y ||A y - x||"""
+            if A is None or A.shape[1] == 0 or A.nnz == 0:
+                return np.zeros_like(x)
+            y = spla.lsqr(A.astype(np.float64), x, atol=1e-12, btol=1e-12)[0]
+            return A @ y
         
-        if harmonic_basis.shape[1] > 0:
-            harmonic = harmonic_basis @ (harmonic_basis.T @ signal)
-        else:
-            harmonic = np.zeros_like(signal)
+        # Hodge 定理（∂∘∂=0 时）: C^p = im d_{p-1} ⊕ im δ_p ⊕ ker L_p，三者正交
+        # 因此梯度/旋度部分分别是 x 在 im d_{p-1}、im δ_p 上的正交投影，
+        # 调和部分是余量（落在 ker L_p）。
+        gradient = _project(d_pm1, signal)
+        curl = _project(delta_p, signal)
+        harmonic = signal - gradient - curl
         
-        # 非调和部分
-        non_harmonic = signal - harmonic
-        
-        # 求解 L_p α' = non_harmonic 的最小二乘
-        try:
-            alpha_prime = spla.lsqr(L_p, non_harmonic)[0]
-        except:
-            alpha_prime = np.zeros_like(non_harmonic)
-        
-        # 梯度部分
-        if d_pm1.shape[1] > 0:
-            # 求解 d_{p-1} α = alpha_prime
-            alpha = spla.lsqr(d_pm1, alpha_prime)[0]
-            gradient = d_pm1 @ alpha
-        else:
-            gradient = np.zeros_like(signal)
-        
-        # 旋度部分
+        # 验证: 调和部分应在 ker L_p（不加权的组合 Laplacian），且与另两部分正交；
+        # 若 ∂∘∂≠0（存在边界不闭合的细胞），此处残差会明显非零
+        L_comb = sp.csr_matrix((len(signal), len(signal)))
+        if d_pm1 is not None and d_pm1.shape[1] > 0:
+            L_comb = L_comb + d_pm1 @ d_pm1.T
         if delta_p.shape[1] > 0:
-            curl_prime = non_harmonic - gradient
-            beta = spla.lsqr(delta_p, curl_prime)[0]
-            curl = delta_p @ beta
-        else:
-            curl = np.zeros_like(signal)
-        
-        # 验证分解
-        reconstruction = gradient + curl + harmonic
-        error = np.linalg.norm(signal - reconstruction)
-        logger.info(f"Hodge分解误差: {error:.6f}")
+            L_comb = L_comb + delta_p @ delta_p.T
+        harmonic_residual = float(np.linalg.norm(L_comb @ harmonic))
+        logger.info(f"Hodge分解: ||L_p·harmonic|| = {harmonic_residual:.2e}")
         
         return gradient, curl, harmonic
     

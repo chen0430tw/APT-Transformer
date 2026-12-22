@@ -331,7 +331,8 @@ class GraphRAGManager:
         eigenvalues, eigenvectors = self.hodge.compute_spectrum(0, k=min(50, len(query_indices) * 5))
         
         # 构建查询向量
-        n = self.gg.get_statistics()['num_cells_by_dim'][0]
+        # 只需 0-细胞个数；get_statistics() 会遍历计算所有细胞度数（O(n²)），不必要
+        n = len(self.gg.get_all_cell_ids(0))
         query_vec = np.zeros(n)
         query_vec[query_indices] = 1.0
         
