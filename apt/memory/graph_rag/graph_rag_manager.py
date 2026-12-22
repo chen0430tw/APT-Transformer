@@ -371,15 +371,18 @@ class GraphRAGManager:
         """图脑动力学查询"""
         logger.debug("执行图脑查询")
         
-        # 激活查询节点
-        self.brain.activate_cells(0, query_indices, strength)
-        
-        # 演化传播
-        for _ in range(20):
-            self.brain.evolve_step(dt=0.1)
-        
-        # 获取激活最高的节点
-        top_cells = self.brain.get_activated_cells(0, top_k=top_k)
+        # 查询在隔离状态中执行：每次都从预演化后的基线出发，结束后恢复，
+        # 避免上次查询的激活/权重变化残留到下一次（结果与查询顺序无关、可重复）
+        with self.brain.isolated():
+            # 激活查询节点
+            self.brain.activate_cells(0, query_indices, strength)
+            
+            # 演化传播
+            for _ in range(20):
+                self.brain.evolve_step(dt=0.1)
+            
+            # 获取激活最高的节点
+            top_cells = self.brain.get_activated_cells(0, top_k=top_k)
         
         results = []
         for cell_id, potential in top_cells:

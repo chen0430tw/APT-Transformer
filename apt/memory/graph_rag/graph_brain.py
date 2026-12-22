@@ -15,6 +15,7 @@ import numpy as np
 import scipy.sparse as sp
 from typing import Dict, List, Tuple, Optional, Callable
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from .generalized_graph import GeneralizedGraph
@@ -530,6 +531,39 @@ class GraphBrainEngine:
             self.state.potentials[p] = P_sharp
     
     # ==================== 查询与激活 ====================
+    
+    @contextmanager
+    def isolated(self):
+        """
+        隔离执行：退出时把引擎恢复到进入前的状态，用于无副作用的查询。
+        
+        查询 = 激活 + 演化若干步 + 读取结果。若直接在共享状态上做，
+        上一次查询的激活、Hebb 权重变化、相变锐化都会带进下一次，
+        导致结果依赖查询顺序、同一查询两次结果不同，且 history 每次 +N 步无限增长。
+        
+        恢复内容: state（势能/权重/F/U/S/时间）、history 长度、相变计数与不应期计时、
+        全局 numpy RNG 状态（演化中的权重噪声取自 np.random；恢复后查询不消耗
+        调用方的随机流，相同 RNG 状态下同一查询结果确定）。
+        
+        用法:
+            with brain.isolated():
+                brain.activate_cells(0, idx, 1.0)
+                for _ in range(20): brain.evolve_step(0.1)
+                top = brain.get_activated_cells(0, top_k=10)
+        """
+        saved_state = self.state.copy()
+        saved_hist_len = len(self.history)
+        saved_n_trans = self.num_phase_transitions
+        saved_last_t = self._last_transition_time
+        saved_rng = np.random.get_state()
+        try:
+            yield self
+        finally:
+            self.state = saved_state
+            del self.history[saved_hist_len:]
+            self.num_phase_transitions = saved_n_trans
+            self._last_transition_time = saved_last_t
+            np.random.set_state(saved_rng)
     
     def activate_cells(
         self,
