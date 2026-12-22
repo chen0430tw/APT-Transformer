@@ -102,8 +102,17 @@ class GraphBrainEngine:
         # 历史记录
         self.history: List[GraphBrainState] = [self.state.copy()]
         
-        # 相变阈值
-        self.cphl_threshold = 0.1  # ΔF阈值
+        # 相变检测（相对阈值）: |ΔF| > cphl_ratio × (此前 |ΔF| 的指数滑动平均)
+        # 且 |ΔF| > cphl_min_rel × max(|F|, 1)。
+        # 原先是绝对阈值 |ΔF| > 0.1，而 F 的量级随图规模变化：
+        # 5 实体小图从初始化弛豫开始 |ΔF| 最大只有 0.004，永远触发不了；
+        # 3000 三元组图第 1 步 |ΔF|=29。basic_usage / 随机图的"相变"其实来自
+        # 显式 Euler 的二周期振荡（稳态 |ΔF| 中位数 0.12~0.29，正负号每步翻转），是误报。
+        # 改为检测相对近期涨落的突变，与图规模无关。
+        self.cphl_ratio = 10.0
+        self.cphl_min_rel = 1e-3
+        self.cphl_ema_alpha = 0.3
+        self._dF_scale = None  # |ΔF| 的指数滑动平均；首步只初始化不判定
         # 不应期: 相变本身(softmax 锐化)会把 F 推高 0.4~0.7，随后的弛豫步
         # |ΔF| 也会超阈值，若立即再触发就形成"锐化→弛豫→再锐化"的自激循环，
         # 势能塌缩到单点(实测 20 步触发 20 次, P_max 0.45→0.94)。
@@ -428,8 +437,12 @@ class GraphBrainEngine:
         # 更新势能
         P_new = {}
         for p in range(self.gg.max_dimension + 1):
-            # 梯度下降
-            dP = -1.0 / self.tau_p * grad_P[p]
+            # 梯度下降。势能按维归一化（ΣP_p = 1，单个细胞 ~1/n_p），而 ∇_P U ~ W ~ 1，
+            # 直接用欧氏梯度时每步改变量 dt/τ_p ≈ 0.1 远大于势能本身，显式 Euler 越过
+            # 极小点来回跳（二周期振荡）。按势能的量级取度量 g = n_p·I，
+            # 即在均值为 1 的坐标 x = n_p·P 中做梯度流: dP = -(1/τ_p)·∇_P F / n_p。
+            # 实测振荡（末 20 步 ΔF 变号比例）100% → 0%，被截成 0 的顶点 17~52% → 0%。
+            dP = -1.0 / self.tau_p * grad_P[p] / max(len(P[p]), 1)
             
             # 扩散项 (邻域势能传播)
             diffusion = self._compute_diffusion(p, P[p])
@@ -492,12 +505,25 @@ class GraphBrainEngine:
             f"U={U_new:.4f}, S={S_new:.4f}"
         )
         
-        # 检测相变
+        # 检测相变（相对近期涨落的突变）
+        abs_dF = abs(delta_F)
         in_refractory = (
             self.state.timestamp - self._last_transition_time < self.cphl_refractory
         )
-        if abs(delta_F) > self.cphl_threshold and not in_refractory:
-            logger.warning(f"检测到拓扑相变! |ΔF|={abs(delta_F):.4f}")
+        scale = self._dF_scale
+        is_jump = (
+            scale is not None
+            and abs_dF > self.cphl_ratio * scale
+            and abs_dF > self.cphl_min_rel * max(abs(F_old), 1.0)
+        )
+        # 先用本步之前的尺度判定，再把本步计入滑动平均
+        a = self.cphl_ema_alpha
+        self._dF_scale = abs_dF if scale is None else (1 - a) * scale + a * abs_dF
+        if is_jump and not in_refractory:
+            logger.warning(
+                f"检测到拓扑相变! |ΔF|={abs_dF:.4f} (近期尺度 {scale:.2e}, "
+                f"{abs_dF / max(scale, 1e-300):.0f}x)"
+            )
             self._trigger_phase_transition()
             self._last_transition_time = self.state.timestamp
             self.num_phase_transitions += 1
@@ -607,6 +633,7 @@ class GraphBrainEngine:
         saved_hist_len = len(self.history)
         saved_n_trans = self.num_phase_transitions
         saved_last_t = self._last_transition_time
+        saved_dF_scale = self._dF_scale
         saved_rng = np.random.get_state()
         try:
             yield self
@@ -615,6 +642,7 @@ class GraphBrainEngine:
             del self.history[saved_hist_len:]
             self.num_phase_transitions = saved_n_trans
             self._last_transition_time = saved_last_t
+            self._dF_scale = saved_dF_scale
             np.random.set_state(saved_rng)
     
     def activate_cells(
