@@ -93,6 +93,13 @@ class GraphBrainEngine:
         
         # 相变阈值
         self.cphl_threshold = 0.1  # ΔF阈值
+        # 不应期: 相变本身(softmax 锐化)会把 F 推高 0.4~0.7，随后的弛豫步
+        # |ΔF| 也会超阈值，若立即再触发就形成"锐化→弛豫→再锐化"的自激循环，
+        # 势能塌缩到单点(实测 20 步触发 20 次, P_max 0.45→0.94)。
+        # 相变后至少等一个势能弛豫时间 tau_p 再允许下一次相变。
+        self.cphl_refractory = tau_p
+        self._last_transition_time = -np.inf
+        self.num_phase_transitions = 0
         
         logger.info(f"图脑初始化: T_cog={T_cog}, tau_p={tau_p}, tau_w={tau_w}")
     
@@ -185,9 +192,24 @@ class GraphBrainEngine:
         
         # 自由能
         F = U - self.T_cog * S
-        
+
         return F, U, S
-    
+
+    def _refresh_free_energy(self) -> float:
+        """
+        按当前 potentials/weights 重算并写回 F/U/S。
+
+        凡是直接修改 self.state.potentials / weights 的地方（activate_cells、
+        拓扑相变）都必须调用，否则缓存的 free_energy 过期：有限差分梯度
+        (F_plus - F_cached)/ε 会给每个分量加上同一个 (F_true - F_cached)/ε 的
+        巨大偏移（实测 ~-7.7e4），下一步势能被抹平成均匀分布或全部截成 0。
+        """
+        F, U, S = self._compute_free_energy(self.state.potentials, self.state.weights)
+        self.state.free_energy = F
+        self.state.structural_tension = U
+        self.state.structural_entropy = S
+        return F
+
     def compute_free_energy_gradient(
         self
     ) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray]]:
@@ -199,11 +221,14 @@ class GraphBrainEngine:
         """
         P = self.state.potentials
         W = self.state.weights
-        
+
+        # 基准 F 必须与当前 P/W 一致：现场重算，不信任缓存值
+        F_base = self._refresh_free_energy()
+
         # 数值梯度 (有限差分)
         grad_P = {}
         grad_W = {}
-        
+
         epsilon = 1e-5
         
         for p in range(self.gg.max_dimension + 1):
@@ -217,7 +242,7 @@ class GraphBrainEngine:
                 P_perturbed = {**P, p: P_plus}
                 F_plus, _, _ = self._compute_free_energy(P_perturbed, W)
                 
-                grad_P[p][i] = (F_plus - self.state.free_energy) / epsilon
+                grad_P[p][i] = (F_plus - F_base) / epsilon
             
             # 权重梯度
             grad_W[p] = np.zeros(n)
@@ -227,7 +252,7 @@ class GraphBrainEngine:
                 W_perturbed = {**W, p: W_plus}
                 F_plus, _, _ = self._compute_free_energy(P, W_perturbed)
                 
-                grad_W[p][i] = (F_plus - self.state.free_energy) / epsilon
+                grad_W[p][i] = (F_plus - F_base) / epsilon
         
         return grad_P, grad_W
     
@@ -256,10 +281,11 @@ class GraphBrainEngine:
         # 当前状态
         P = self.state.potentials
         W = self.state.weights
-        F_old = self.state.free_energy
-        
-        # 计算梯度
+
+        # 计算梯度（内部会按当前 P/W 刷新 state.free_energy）
         grad_P, grad_W = self.compute_free_energy_gradient()
+        # ΔF 的起点是本步开始时的真实 F，而不是上一步写入后又被外部修改过的缓存值
+        F_old = self.state.free_energy
         
         # 更新势能
         P_new = {}
@@ -329,9 +355,14 @@ class GraphBrainEngine:
         )
         
         # 检测相变
-        if abs(delta_F) > self.cphl_threshold:
+        in_refractory = (
+            self.state.timestamp - self._last_transition_time < self.cphl_refractory
+        )
+        if abs(delta_F) > self.cphl_threshold and not in_refractory:
             logger.warning(f"检测到拓扑相变! |ΔF|={abs(delta_F):.4f}")
             self._trigger_phase_transition()
+            self._last_transition_time = self.state.timestamp
+            self.num_phase_transitions += 1
         
         return delta_F
     
@@ -401,7 +432,10 @@ class GraphBrainEngine:
         
         # 3. 形成新吸引子
         self._form_attractors()
-        
+
+        # 4. 重组/锐化直接改了 state，必须同步 F/U/S
+        self._refresh_free_energy()
+
         logger.info("========== 拓扑相变完成 ==========")
     
     def _identify_catalysts(self) -> Dict[int, List[int]]:
@@ -465,7 +499,10 @@ class GraphBrainEngine:
         # 归一化
         P_p /= np.sum(P_p)
         self.state.potentials[dimension] = P_p
-        
+
+        # 激活改变了势能，同步 F/U/S（否则下一步梯度基准过期）
+        self._refresh_free_energy()
+
         logger.info(f"激活 {len(cell_indices)} 个细胞 (dim={dimension}, strength={strength})")
     
     def get_activated_cells(
@@ -509,10 +546,8 @@ class GraphBrainEngine:
             'F_max': max(F_history),
             'avg_U': np.mean(U_history),
             'avg_S': np.mean(S_history),
-            'phase_transitions': sum(
-                1 for i in range(1, len(F_history))
-                if abs(F_history[i] - F_history[i-1]) > self.cphl_threshold
-            )
+            # 实际触发次数（含不应期过滤），而不是事后按 ΔF 重算
+            'phase_transitions': self.num_phase_transitions,
         }
     
     def print_state_report(self):

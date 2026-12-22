@@ -151,7 +151,7 @@ class GraphRAGManager:
         success = self.gg.add_cell(
             dimension=1,
             cell_id=cell_id,
-            boundary={subj_id, obj_id},
+            boundary_cells={subj_id, obj_id},
             attributes={
                 'subject': subject,
                 'predicate': predicate,
@@ -195,7 +195,7 @@ class GraphRAGManager:
         success = self.gg.add_cell(
             dimension=2,
             cell_id=cell_id,
-            boundary={rel_id},
+            boundary_cells={rel_id},
             attributes=attributes
         )
         

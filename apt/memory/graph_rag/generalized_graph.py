@@ -407,12 +407,12 @@ class GeneralizedGraph:
         # 添加1-细胞 (边)
         for i, (src, tgt) in enumerate(edges):
             edge_id = f"e{i}_{src}->{tgt}"
-            gg.add_cell(1, edge_id, boundary={src, tgt})
+            gg.add_cell(1, edge_id, boundary_cells={src, tgt})
             
             if not directed:
                 # 无向图: 添加反向边
                 edge_id_rev = f"e{i}_{tgt}->{src}"
-                gg.add_cell(1, edge_id_rev, boundary={tgt, src})
+                gg.add_cell(1, edge_id_rev, boundary_cells={tgt, src})
         
         return gg
     
@@ -445,7 +445,7 @@ class GeneralizedGraph:
             gg.add_cell(
                 1,
                 edge_id,
-                boundary={f"entity:{e1}", f"entity:{e2}"},
+                boundary_cells={f"entity:{e1}", f"entity:{e2}"},
                 attributes={'relation': rel}
             )
         
@@ -454,7 +454,7 @@ class GeneralizedGraph:
             fact_id = f"fact{i}:({e1},{rel},{e2})"
             # 2-细胞的边界是组成该事实的所有边
             boundary_edges = {f"rel{i}:{e1}-{rel}-{e2}"}
-            gg.add_cell(2, fact_id, boundary=boundary_edges)
+            gg.add_cell(2, fact_id, boundary_cells=boundary_edges)
         
         return gg
 
