@@ -84,7 +84,11 @@ class GraphBrainEngine:
         self.tau_w = tau_w
         self.gamma = gamma
         self.eta = eta
-        
+
+        # 拓扑结构索引（边界对、邻接矩阵），图结构变化时自动重建
+        self._struct_sig = None
+        self._ensure_structure()
+
         # 初始化状态
         self.state = self._initialize_state()
         
@@ -133,8 +137,92 @@ class GraphBrainEngine:
             structural_entropy=S
         )
     
+    # ==================== 拓扑结构索引 ====================
+
+    def _structure_signature(self) -> tuple:
+        """图结构指纹：各维细胞 ID 顺序 + 各细胞边界（ID 顺序决定数组下标）"""
+        return tuple(
+            tuple(
+                (cid, frozenset(self.gg.get_cell(p, cid).boundary))
+                for cid in self.gg.get_all_cell_ids(p)
+            )
+            for p in range(self.gg.max_dimension + 1)
+        )
+
+    def _ensure_structure(self):
+        """
+        预计算向量化所需的索引，替代原先每次查询都做的 list.index / 全表扫描:
+
+        _bnd[p] = (owner, bidx, k):  p 维细胞 owner[t] 的第 t 个边界对指向
+                                     (p-1) 维下标 bidx[t]；k[i] = 细胞 i 的有效边界数
+                                     （只计在 p-1 维中存在的边界，与原 try/index 语义一致）
+        _adj[p], _deg[p]:            同维邻接（共享至少一个边界细胞，不含自身），
+                                     与 GeneralizedGraph.get_neighbors 语义一致（0 维无邻居）
+        """
+        sig = self._structure_signature()
+        if sig == self._struct_sig:
+            return
+        D = self.gg.max_dimension
+        ids = [self.gg.get_all_cell_ids(p) for p in range(D + 1)]
+        idx = [{cid: i for i, cid in enumerate(lst)} for lst in ids]
+
+        self._bnd = {}
+        self._adj = {}
+        self._deg = {}
+        for p in range(D + 1):
+            n = len(ids[p])
+            owner, bidx = [], []
+            raw_owner, raw_col, col_of = [], [], {}
+            if p >= 1:
+                for i, cid in enumerate(ids[p]):
+                    for b_id in self.gg.get_cell(p, cid).boundary:
+                        j = idx[p - 1].get(b_id)
+                        if j is not None:
+                            owner.append(i)
+                            bidx.append(j)
+                        # 邻接按原始边界 ID 计（get_coboundary 不检查边界是否存在）
+                        raw_owner.append(i)
+                        raw_col.append(col_of.setdefault(b_id, len(col_of)))
+            owner = np.asarray(owner, dtype=np.int64)
+            bidx = np.asarray(bidx, dtype=np.int64)
+            k = np.bincount(owner, minlength=n).astype(np.float64)
+            self._bnd[p] = (owner, bidx, k)
+
+            if p >= 1 and raw_owner:
+                M = sp.csr_matrix(
+                    (np.ones(len(raw_owner)), (raw_owner, raw_col)),
+                    shape=(n, len(col_of)),
+                )
+                A = (M @ M.T).tocsr()
+                A.data[:] = 1.0
+                A.setdiag(0)
+                A.eliminate_zeros()
+            else:
+                A = sp.csr_matrix((n, n))
+            self._adj[p] = A
+            self._deg[p] = np.asarray(A.sum(axis=1)).ravel()
+
+        self._struct_sig = sig
+
+    def _boundary_stats(self, p: int, potentials: Dict[int, np.ndarray]):
+        """
+        p 维细胞的边界势能统计（向量化）。
+        Returns: (has, mean, dev, var)
+            has[i]  : 细胞 i 是否有有效边界
+            mean[i] : 边界势能均值；dev[t] = P_b - mean(owner)；var[i] = 总体方差（同 np.var）
+        """
+        owner, bidx, k = self._bnd[p]
+        n = len(k)
+        has = k > 0
+        k_safe = np.maximum(k, 1.0)
+        Pb = potentials[p - 1][bidx]
+        mean = np.bincount(owner, weights=Pb, minlength=n) / k_safe
+        dev = Pb - mean[owner]
+        var = np.bincount(owner, weights=dev * dev, minlength=n) / k_safe
+        return has, mean, dev, var
+
     # ==================== 自由能计算 ====================
-    
+
     def _compute_free_energy(
         self,
         potentials: Dict[int, np.ndarray],
@@ -152,35 +240,13 @@ class GraphBrainEngine:
         Returns:
             (F, U, S)
         """
-        # 结构张力 U
+        # 结构张力 U = Σ_{p≥1} Σ_i W_i·Φ_i,  Φ_i = var(B_i) + |P_i - mean(B_i)|
+        # B_i = 细胞 i 的边界细胞势能；无有效边界的细胞不计入
         U = 0.0
         for p in range(1, self.gg.max_dimension + 1):
-            cell_ids = self.gg.get_all_cell_ids(p)
-            P_p = potentials[p]
-            W_p = weights[p]
-            
-            for i, cid in enumerate(cell_ids):
-                cell = self.gg.get_cell(p, cid)
-                
-                # 边界势能差异 (冲突度)
-                boundary_potentials = []
-                for b_id in cell.boundary:
-                    try:
-                        b_idx = self.gg.get_all_cell_ids(p-1).index(b_id)
-                        boundary_potentials.append(potentials[p-1][b_idx])
-                    except ValueError:
-                        pass
-                
-                if boundary_potentials:
-                    # 势能方差 (边界不一致性)
-                    variance = np.var(boundary_potentials)
-                    # 与自身势能的差异
-                    mean_boundary = np.mean(boundary_potentials)
-                    diff = abs(P_p[i] - mean_boundary)
-                    
-                    # 冲突函数 Φ
-                    Phi = variance + diff
-                    U += W_p[i] * Phi
+            has, mean, _, var = self._boundary_stats(p, potentials)
+            Phi = var + np.abs(potentials[p] - mean)
+            U += float(np.sum(weights[p][has] * Phi[has]))
         
         # 结构熵 S
         S = 0.0
@@ -204,6 +270,8 @@ class GraphBrainEngine:
         (F_plus - F_cached)/ε 会给每个分量加上同一个 (F_true - F_cached)/ε 的
         巨大偏移（实测 ~-7.7e4），下一步势能被抹平成均匀分布或全部截成 0。
         """
+        # 图结构若在两次调用之间被修改，先重建索引
+        self._ensure_structure()
         F, U, S = self._compute_free_energy(self.state.potentials, self.state.weights)
         self.state.free_energy = F
         self.state.structural_tension = U
@@ -214,46 +282,63 @@ class GraphBrainEngine:
         self
     ) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray]]:
         """
-        计算自由能梯度
-        
+        计算自由能梯度（解析式，O(细胞数 + 边界对数)）
+
+        原实现对每个分量做前向差分，每步 2n+1 次完整的 F 计算（总体 ~O(n³)）。
+        解析梯度（d_i = P_i - mean(B_i)，k_i = |B_i|，q = W/Z，Z = ΣW + 1e-10）：
+
+            ∂U/∂P_i         = W_i·sgn(d_i)
+            ∂U/∂P_b (b∈B_i) = W_i·( 2(P_b - mean_i)/k_i - sgn(d_i)/k_i )
+            ∂U/∂W_i         = Φ_i
+            ∂S/∂W_j         = (g_j - Σ_k g_k q_k)/Z,   g = -(log q + 1)  (q ≤ 1e-10 处为 0)
+            ∇F              = ∇U - T_cog·∇S
+
+        |d| 在 d=0 处不可导，取右导数（sgn(0)→+1，对边界为 +1/k），
+        与原前向差分 (F(x+ε)-F(x))/ε 在折点处的取值一致。
+
         Returns:
             (∇_P F, ∇_W F)
         """
         P = self.state.potentials
         W = self.state.weights
+        D = self.gg.max_dimension
 
-        # 基准 F 必须与当前 P/W 一致：现场重算，不信任缓存值
-        F_base = self._refresh_free_energy()
+        # 同步缓存的 F/U/S（evolve_step 用它作为 ΔF 的起点）
+        self._refresh_free_energy()
 
-        # 数值梯度 (有限差分)
-        grad_P = {}
-        grad_W = {}
+        grad_P = {p: np.zeros(len(P[p])) for p in range(D + 1)}
+        grad_W = {p: np.zeros(len(W[p])) for p in range(D + 1)}
 
-        epsilon = 1e-5
-        
-        for p in range(self.gg.max_dimension + 1):
-            n = len(P[p])
-            
-            # 势能梯度
-            grad_P[p] = np.zeros(n)
-            for i in range(n):
-                P_plus = P[p].copy()
-                P_plus[i] += epsilon
-                P_perturbed = {**P, p: P_plus}
-                F_plus, _, _ = self._compute_free_energy(P_perturbed, W)
-                
-                grad_P[p][i] = (F_plus - F_base) / epsilon
-            
-            # 权重梯度
-            grad_W[p] = np.zeros(n)
-            for i in range(n):
-                W_plus = W[p].copy()
-                W_plus[i] += epsilon
-                W_perturbed = {**W, p: W_plus}
-                F_plus, _, _ = self._compute_free_energy(P, W_perturbed)
-                
-                grad_W[p][i] = (F_plus - F_base) / epsilon
-        
+        # ── ∇U ──
+        for p in range(1, D + 1):
+            owner, bidx, k = self._bnd[p]
+            if len(owner) == 0:
+                continue
+            has, mean, dev, var = self._boundary_stats(p, P)
+            k_safe = np.maximum(k, 1.0)
+            d = P[p] - mean
+            # 右导数：d=0 时 |d| 对 P_i 的导数取 +1，对边界取 +1/k
+            sgn_self = np.where(d == 0, 1.0, np.sign(d))
+            sgn_bnd = np.where(d == 0, 1.0, -np.sign(d))
+            w = np.where(has, W[p], 0.0)
+
+            grad_P[p] += w * sgn_self
+            pair = w[owner] * (2.0 * dev + sgn_bnd[owner]) / k_safe[owner]
+            grad_P[p - 1] += np.bincount(bidx, weights=pair, minlength=len(P[p - 1]))
+            grad_W[p] += np.where(has, var + np.abs(d), 0.0)
+
+        # ── -T·∇S ──
+        for p in range(D + 1):
+            W_p = W[p]
+            if len(W_p) == 0:
+                continue
+            Z = np.sum(W_p) + 1e-10
+            q = W_p / Z
+            # q 被 max(q,1e-10) 截断的分量对 S 无一阶贡献
+            g = np.where(q > 1e-10, -(np.log(np.maximum(q, 1e-10)) + 1.0), 0.0)
+            dS_dW = (g - np.sum(g * q)) / Z
+            grad_W[p] -= self.T_cog * dS_dW
+
         return grad_P, grad_W
     
     # ==================== 动力学演化 ====================
@@ -370,53 +455,24 @@ class GraphBrainEngine:
         """
         计算扩散项 (势能在邻域传播)
         
-        d_diffusion = Σ_neighbors (P_j - P_i)
+        d_diffusion = Σ_neighbors (P_j - P_i) = (A·P - deg⊙P)
+        A 为同维邻接矩阵（共享边界细胞，见 _ensure_structure）
         """
-        cell_ids = self.gg.get_all_cell_ids(dimension)
-        n = len(cell_ids)
-        diffusion = np.zeros(n)
-        
-        for i, cid in enumerate(cell_ids):
-            neighbors = self.gg.get_neighbors(dimension, cid)
-            
-            for nb_id in neighbors:
-                try:
-                    j = cell_ids.index(nb_id)
-                    diffusion[i] += (potentials[j] - potentials[i])
-                except ValueError:
-                    pass
-        
+        A = self._adj[dimension]
+        diffusion = A @ potentials - self._deg[dimension] * potentials
         return 0.1 * diffusion  # 缩放因子
     
     def _compute_hebb_term(self, dimension: int, potentials: np.ndarray) -> np.ndarray:
         """
         Hebb学习项: 同时激活的细胞连接增强
         
-        ΔW_ij ∝ P_i * P_j
+        ΔW_i ∝ P_i * mean(P_boundary(i))   （边界势能取当前 state，即更新前）
+        无有效边界的细胞（含 0 维）为 0
         """
-        cell_ids = self.gg.get_all_cell_ids(dimension)
-        n = len(cell_ids)
-        hebb = np.zeros(n)
-        
-        for i, cid in enumerate(cell_ids):
-            cell = self.gg.get_cell(dimension, cid)
-            
-            # 与边界细胞的共激活
-            boundary_activations = []
-            for b_id in cell.boundary:
-                try:
-                    b_idx = self.gg.get_all_cell_ids(dimension-1).index(b_id)
-                    boundary_activations.append(
-                        self.state.potentials[dimension-1][b_idx]
-                    )
-                except:
-                    pass
-            
-            if boundary_activations:
-                # Hebb权重增量 ∝ P_i * mean(P_boundary)
-                hebb[i] = potentials[i] * np.mean(boundary_activations)
-        
-        return hebb
+        if dimension == 0:
+            return np.zeros(len(potentials))
+        has, mean, _, _ = self._boundary_stats(dimension, self.state.potentials)
+        return np.where(has, potentials * mean, 0.0)
     
     # ==================== 拓扑相变 (CPHL) ====================
     
