@@ -80,7 +80,7 @@ python demo_full.py
 创建 `my_first_rag.py`:
 
 ```python
-from apt_graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 
 # 创建系统
 rag = GraphRAGManager(max_dimension=2)
@@ -189,12 +189,14 @@ gg = GeneralizedGraph(max_dimension=2)
 
 # 0-细胞: 实体
 gg.add_cell(0, "实体A")
+gg.add_cell(0, "实体B")
 
-# 1-细胞: 二元关系
-gg.add_cell(1, "关系1", boundary={"实体A", "实体B"})
+# 1-细胞: 二元关系（正向与逆向）
+gg.add_cell(1, "关系1", boundary_cells={"实体A", "实体B"})
+gg.add_cell(1, "关系1⁻¹", boundary_cells={"实体A", "实体B"})
 
-# 2-细胞: 三元关系/事实
-gg.add_cell(2, "事实1", boundary={"关系1", "关系2"})
+# 2-细胞: 事实，边界必须是闭合的关系环（这里是 关系1 与其逆关系围成的圆盘）
+gg.add_cell(2, "事实1", boundary_cells={"关系1", "关系1⁻¹"})
 ```
 
 ### 2. 谱分析 (拓扑诊断)
@@ -205,8 +207,10 @@ hodge = HodgeLaplacian(gg)
 # Betti数: 检测知识孔洞
 betti = hodge.compute_betti_numbers()
 print(f"连通分支: {betti[0]}")
-print(f"循环(悖论): {betti[1]}")
-print(f"空洞(缺失): {betti[2]}")
+print(f"关系环: {betti[1]}")
+print(f"空腔: {betti[2]}")   # 只由三元组构成的图恒为 0
+
+# 知识空洞（缺失推理链）用 GraphRAGManager.find_knowledge_holes()，见 README
 
 # 谱特征: 稳定性分析
 eigenvalues, _ = hodge.compute_spectrum(0)

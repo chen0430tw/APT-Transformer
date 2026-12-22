@@ -30,21 +30,11 @@ apt_model/
 
 ## 🔧 二、安装步骤
 
-### 方法1: 直接复制
+GraphRAG 已在仓库内，位于 `apt/memory/graph_rag/`，无需复制或链接：
 
 ```bash
-# 假设你在APT项目根目录
 cd /path/to/APT-Transformer
-
-# 复制GraphRAG模块
-cp -r /home/claude/apt_graph_rag ./apt_model/graph_rag
-```
-
-### 方法2: 符号链接 (推荐开发)
-
-```bash
-cd /path/to/APT-Transformer/apt_model
-ln -s /home/claude/apt_graph_rag graph_rag
+python -c "from apt.memory.graph_rag import GraphRAGManager; print('OK')"
 ```
 
 ---
@@ -57,7 +47,7 @@ ln -s /home/claude/apt_graph_rag graph_rag
 
 ```python
 # test_graph_rag.py
-from apt_model.graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 
 # 创建系统
 rag = GraphRAGManager(
@@ -88,7 +78,7 @@ for res in results:
 ```python
 # rag_manager.py (修改后)
 
-from .graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 from typing import List, Dict, Optional
 
 class EnhancedAPTRagManager:
@@ -233,7 +223,7 @@ class EnhancedAPTRagManager:
 ```python
 # trainer.py (新增部分)
 
-from .graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 
 def train_with_graph_rag(
     model,
@@ -356,7 +346,7 @@ class APTConfig:
 # test_graph_rag.py
 
 import unittest
-from apt_model.graph_rag import (
+from apt.memory.graph_rag import (
     GeneralizedGraph,
     HodgeLaplacian,
     GraphBrainEngine,
@@ -374,7 +364,7 @@ class TestGraphRAG(unittest.TestCase):
         gg.add_cell(0, "B")
         
         # 添加边
-        gg.add_cell(1, "AB", boundary={"A", "B"})
+        gg.add_cell(1, "AB", boundary_cells={"A", "B"})
         
         # 验证
         self.assertEqual(len(gg.get_all_cell_ids(0)), 2)
@@ -440,7 +430,7 @@ python -m apt_model.tests.test_graph_rag
 import sys
 sys.path.append('..')
 
-from apt_model.graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 
 def main():
     print("=" * 70)
@@ -577,7 +567,7 @@ rag.brain.logger.setLevel(logging.DEBUG)
 ### 7.1 自定义实体提取
 
 ```python
-from apt_model.graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 import spacy
 
 class CustomGraphRAG(GraphRAGManager):
@@ -637,12 +627,12 @@ class AdvancedGraphRAG(GraphRAGManager):
 
 ### 常见问题
 
-**Q: 导入错误 `ModuleNotFoundError: No module named 'apt_model.graph_rag'`**
+**Q: 导入错误 `ModuleNotFoundError: No module named 'apt.memory.graph_rag'`**
 
-A: 检查目录结构，确保 `__init__.py` 存在
+A: 在仓库根目录运行（或把仓库根目录加入 `PYTHONPATH`），并确认 `__init__.py` 存在
 
 ```bash
-ls apt_model/graph_rag/__init__.py
+ls apt/memory/graph_rag/__init__.py
 ```
 
 **Q: 内存不足**

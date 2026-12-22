@@ -77,22 +77,18 @@ dW/dt = -γ∇_W F + η·Hebb(P) + 噪声
 
 ### 安装
 
+模块位于 APT-Transformer 仓库的 `apt/memory/graph_rag/`，无需单独安装，只依赖 numpy 与 scipy（已在 `requirements.txt` 中）：
+
 ```bash
-# 克隆项目
-git clone https://github.com/chen0430tw/APT-GraphRAG.git
-cd APT-GraphRAG
-
-# 安装依赖
+cd APT-Transformer
 pip install numpy scipy
-
-# 安装到APT项目
-cp -r apt_graph_rag /path/to/APT/apt_model/
+python -c "import apt.memory.graph_rag as agr; print(agr.__version__)"
 ```
 
 ### 5分钟入门
 
 ```python
-import apt_graph_rag as agr
+import apt.memory.graph_rag as agr
 
 # 1. 创建系统
 rag = agr.create_rag_system(
@@ -145,15 +141,19 @@ results = rag.query(query, mode="hybrid")
 ### 3. 拓扑诊断
 
 ```python
-# 检测知识孤岛
+topology = rag.get_statistics()['topology']
+
+# 知识孤岛: 连通分支数
 num_islands = topology['betti_numbers'][0]
 
-# 检测循环推理 (悖论)
+# 关系环: 存储复形的 β_1，包含平行谓词和三角环，不等于"缺失推理链"
 num_loops = topology['betti_numbers'][1]
 
-# 检测知识空洞 (缺失推理链)
-num_holes = topology['betti_numbers'][2]
+# 知识空洞 (缺失推理链): 见下文"科研知识图谱"示例
+num_holes = rag.find_knowledge_holes()['num_holes']
 ```
+
+> β_2（空腔）对只由三元组构成的图恒为 0：每个事实是以"正向关系边 + 逆关系边"为边界的圆盘，围不出空腔。
 
 ### 4. 认知相变 (CPHL)
 
@@ -176,7 +176,7 @@ gg = GeneralizedGraph(max_dimension=2)
 gg.add_cell(0, "node1")
 
 # 添加1-细胞 (边)
-gg.add_cell(1, "edge1", boundary={"node1", "node2"})
+gg.add_cell(1, "edge1", boundary_cells={"node1", "node2"})
 
 # 计算关联矩阵
 B1 = gg.compute_incidence_matrix(1)
@@ -240,6 +240,9 @@ rag.build_indices()
 # 查询
 results = rag.query("查询文本", mode="hybrid", top_k=10)
 
+# 知识空洞检测 (无捷径的关系环 + 候选缺失关系)
+holes = rag.find_knowledge_holes(max_holes=10)
+
 # 统计
 stats = rag.get_statistics()
 rag.print_summary()
@@ -267,12 +270,46 @@ rag.add_triple("糖尿病", "并发症", "视网膜病变")
 
 ### 2. 科研知识图谱
 
+知识空洞 = 实体关系图中**没有捷径的关系环**：环上的实体沿关系首尾相连，但不相邻的实体之间没有任何关系，提示可能缺少一条推理链。
+
 ```python
-# Betti数检测知识空洞
-betti = hodge.compute_betti_numbers()
-if betti[2] > 0:
-    print(f"发现 {betti[2]} 个知识空洞，需补充推理链!")
+from apt.memory.graph_rag import GraphRAGManager, HodgeLaplacian
+
+rag = GraphRAGManager(enable_brain=False, enable_spectral=False)
+rag.add_triples_batch([
+    ("BERT", "基于", "Transformer"),
+    ("GPT", "基于", "Transformer"),
+    ("BERT", "对比", "GPT"),            # BERT-GPT-Transformer 两两相关: 三角形, 推理已闭合
+    ("BERT", "用于", "文本分类"),
+    ("GPT", "用于", "文本生成"),
+    ("文本分类", "属于", "NLP"),
+    ("文本生成", "属于", "NLP"),         # BERT-文本分类-NLP-文本生成-GPT: 没有捷径的环
+    ("Transformer", "提出于", "2017"),
+    ("Transformer", "发表于", "2017"),   # 平行谓词: 同一对实体的两个关系, 不是空洞
+])
+
+print("存储复形 Betti:", HodgeLaplacian(rag.gg).compute_betti_numbers())
+holes = rag.find_knowledge_holes()
+print(f"知识空洞: {holes['num_holes']}")
+for h in holes["holes"]:
+    print("  环:", " - ".join(h["entities"]))
+    print("  候选缺失关系:", h["missing_links"])
 ```
+
+输出：
+
+```
+存储复形 Betti: [1, 3, 0]
+知识空洞: 1
+  环: BERT - GPT - 文本生成 - NLP - 文本分类
+  候选缺失关系: [('BERT', '文本生成'), ('BERT', 'NLP'), ('GPT', 'NLP'), ('GPT', '文本分类'), ('文本生成', '文本分类')]
+```
+
+存储复形的 β_1 = 3 把三角环、平行谓词和真正的空洞都算进去了；`find_knowledge_holes` 用知识图谱自身的结构把前两者排除：
+
+1. 同一对实体间的多个谓词合并为一条边（平行关系不是空洞）
+2. 三个实体两两相关时用 2-细胞填满三角形（推理已闭合）
+3. 剩下复形的 β_1 即空洞数；每个空洞给出一个最短的代表环（无弦），环上不相邻且图中不相连的实体对就是候选缺失关系
 
 ### 3. 金融风险分析
 
@@ -303,13 +340,12 @@ for _ in range(100):
 ## 🧪 测试
 
 ```bash
-# 运行测试
-cd apt_graph_rag
-python generalized_graph.py   # 测试泛图
-python hodge_laplacian.py      # 测试谱分析
-python graph_brain.py          # 测试图脑
-python graph_rag_manager.py    # 测试完整系统
-python __init__.py             # 快速开始示例
+# 在仓库根目录以模块方式运行
+python -m apt.memory.graph_rag.generalized_graph   # 测试泛图
+python -m apt.memory.graph_rag.hodge_laplacian     # 测试谱分析
+python -m apt.memory.graph_rag.graph_brain         # 测试图脑
+python -m apt.memory.graph_rag.graph_rag_manager   # 测试完整系统
+python -m apt.memory.graph_rag.demo_full           # 完整演示
 ```
 
 ---
