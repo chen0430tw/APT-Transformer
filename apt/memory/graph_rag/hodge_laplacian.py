@@ -773,7 +773,8 @@ if __name__ == "__main__":
     # 测试代码
     logging.basicConfig(level=logging.INFO)
     
-    from generalized_graph import GeneralizedGraph
+    # 以模块方式运行: python -m apt.memory.graph_rag.<本模块>
+    from apt.memory.graph_rag.generalized_graph import GeneralizedGraph
     
     print("=== 测试: Hodge-Laplacian ===")
     

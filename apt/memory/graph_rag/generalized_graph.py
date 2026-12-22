@@ -215,10 +215,23 @@ class GeneralizedGraph:
         return coboundary
     
     def get_neighbors(self, dimension: int, cell_id: str) -> Set[str]:
-        """获取同维邻居 (共享边界的细胞)"""
+        """
+        获取同维邻居
+        
+        p≥1: 共享至少一个边界细胞（下邻接）
+        p=0: 顶点没有边界，下邻接恒为空；改用上邻接——共享一条 1-细胞的顶点，
+             即普通图意义下的相邻实体（旧实现返回空集，依赖它的邻域查询永远无结果）
+        """
         cell = self.get_cell(dimension, cell_id)
-        if not cell or dimension == 0:
+        if not cell:
             return set()
+        
+        if dimension == 0:
+            neighbors = set()
+            for edge_id in self.get_coboundary(0, cell_id):
+                neighbors.update(self.get_cell(1, edge_id).boundary)
+            neighbors.discard(cell_id)
+            return neighbors
         
         neighbors = set()
         # 找所有共享至少一个边界细胞的同维细胞
@@ -239,26 +252,33 @@ class GeneralizedGraph:
     
     def verify_chain_complex(self) -> bool:
         """
-        验证链复形条件: ∂_{p-1} ∘ ∂_p = ∅
-        (边界的边界为空)
-        """
-        for p in range(2, self.max_dimension + 1):
-            for cell_id, cell in self.cells[p].items():
-                # 获取边界的边界
-                boundary_of_boundary = set()
-                for b_id in cell.boundary:
-                    b_cell = self.get_cell(p - 1, b_id)
-                    if b_cell:
-                        boundary_of_boundary.update(b_cell.boundary)
-                
-                # 检查边界的边界是否相互抵消
-                # (在有向图中应该成对出现并抵消)
-                if len(boundary_of_boundary) > 0:
-                    # 简化检查：边界的边界应该是偶数(成对)
-                    # 严格检查需要考虑取向
-                    logger.debug(f"细胞 {cell_id} 的边界的边界非空: {boundary_of_boundary}")
+        验证链复形条件 ∂_{p-1} ∘ ∂_p = 0（边界的边界为零），对所有 p ≥ 2。
         
-        return True
+        用带取向的关联矩阵检查 B_{p-1} @ B_p == 0。compute_incidence_matrix 会为每个
+        p≥2 细胞求使边界闭合的取向；边界不闭合（无法定向）的细胞会让乘积非零。
+        旧实现无论如何都返回 True。
+        
+        Returns:
+            是否满足；不满足时以 warning 列出违例细胞
+        """
+        ok = True
+        for p in range(2, self.max_dimension + 1):
+            B_pm1 = self.compute_incidence_matrix(p - 1)
+            B_p = self.compute_incidence_matrix(p)
+            if B_pm1.nnz == 0 or B_p.nnz == 0:
+                continue
+            prod = sp.csr_matrix(B_pm1 @ B_p)
+            prod.eliminate_zeros()
+            if prod.nnz:
+                bad_cols = np.unique(prod.tocoo().col)
+                ids = self.get_all_cell_ids(p)
+                bad = [ids[j] for j in bad_cols]
+                logger.warning(
+                    f"∂_{p-1}∘∂_{p} ≠ 0: {len(bad)} 个 {p}-细胞的边界不闭合，"
+                    f"如 {bad[:5]}"
+                )
+                ok = False
+        return ok
     
     # ==================== 关联矩阵 ====================
     
@@ -331,6 +351,51 @@ class GeneralizedGraph:
         logger.info(f"计算关联矩阵 B_{dimension}: shape={B.shape}, nnz={B.nnz}")
         
         return B
+    
+    def close_open_fact_cells(self) -> int:
+        """
+        修复边界不闭合的事实 2-细胞（旧版本构建/保存的图）。
+        
+        旧版本的事实细胞边界只有一条关系边 s→o（∂∘∂≠0，β_1 恒为 0）。新版本为每个事实
+        建逆边 o→s，事实以 正向边 - 逆边 为边界。本方法对"边界恰为一条普通边（两端点）"
+        的 2-细胞补建逆边，与 GraphRAGManager._add_fact / from_knowledge_triples 的结构一致。
+        
+        Returns:
+            修复的细胞数
+        """
+        if self.max_dimension < 2:
+            return 0
+        fixed = 0
+        for fid in list(self.get_all_cell_ids(2)):
+            fact = self.get_cell(2, fid)
+            if len(fact.boundary) != 1:
+                continue
+            (rel_id,) = tuple(fact.boundary)
+            rel = self.get_cell(1, rel_id)
+            if rel is None or len(rel.boundary) != 2 or 'inverse_of' in rel.attributes:
+                continue
+            key = fid[len('fact:'):] if fid.startswith('fact:') else fid
+            inv_id = f"inv:{key}"
+            at = rel.attributes
+            self.add_cell(
+                1, inv_id,
+                boundary_cells=set(rel.boundary),
+                attributes={
+                    'subject': at.get('object'),
+                    'predicate': f"{at.get('predicate', at.get('relation', ''))}⁻¹",
+                    'object': at.get('subject'),
+                    'type': 'inverse_relation',
+                    'inverse_of': rel_id,
+                },
+            )
+            new_boundary = {rel_id, inv_id}
+            fact.boundary = new_boundary
+            self.boundary_cache[(2, fid)] = new_boundary
+            fixed += 1
+        if fixed:
+            self._invalidate_cache()
+            logger.info(f"已闭合 {fixed} 个旧版事实细胞的边界（补建逆边）")
+        return fixed
     
     @staticmethod
     def _orient_edge(b_idx: List[int]) -> List[float]:

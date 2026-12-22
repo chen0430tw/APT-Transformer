@@ -171,7 +171,7 @@ class GraphBrainEngine:
                                      (p-1) 维下标 bidx[t]；k[i] = 细胞 i 的有效边界数
                                      （只计在 p-1 维中存在的边界，与原 try/index 语义一致）
         _adj[p], _deg[p]:            同维邻接（共享至少一个边界细胞，不含自身），
-                                     与 GeneralizedGraph.get_neighbors 语义一致（0 维无邻居）
+                                     与 GeneralizedGraph.get_neighbors 语义一致（0 维为共享边的上邻接）
         """
         sig = self._structure_signature()
         if sig == self._struct_sig:
@@ -215,6 +215,23 @@ class GraphBrainEngine:
                 A = sp.csr_matrix((n, n))
             self._adj[p] = A
             self._deg[p] = np.asarray(A.sum(axis=1)).ravel()
+
+        # 0 维没有边界，"共享边界"的下邻接为空，扩散项恒为 0：查询激活无法从实体
+        # 传到相邻实体。0 维改用上邻接（共享一条 1-细胞，即 Hodge L_0 = B_1 B_1^T
+        # 的非对角结构 = 图 Laplacian 的邻接）。逆边已由 _cell_ids 排除，平行关系按 1 计。
+        if D >= 1 and len(ids[0]) > 0:
+            owner1, bidx1, _ = self._bnd[1]
+            if len(owner1):
+                M0 = sp.csr_matrix(
+                    (np.ones(len(owner1)), (bidx1, owner1)),
+                    shape=(len(ids[0]), len(ids[1])),
+                )
+                A0 = (M0 @ M0.T).tocsr()
+                A0.data[:] = 1.0
+                A0.setdiag(0)
+                A0.eliminate_zeros()
+                self._adj[0] = A0
+                self._deg[0] = np.asarray(A0.sum(axis=1)).ravel()
 
         self._struct_sig = sig
 
@@ -686,7 +703,8 @@ if __name__ == "__main__":
     # 测试代码
     logging.basicConfig(level=logging.INFO)
     
-    from generalized_graph import GeneralizedGraph
+    # 以模块方式运行: python -m apt.memory.graph_rag.<本模块>
+    from apt.memory.graph_rag.generalized_graph import GeneralizedGraph
     
     print("=== 测试: 图脑演化 ===\n")
     

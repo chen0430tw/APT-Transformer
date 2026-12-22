@@ -52,7 +52,7 @@ def create_rag_system(max_dimension=2, enable_brain=True, enable_spectral=True):
         GraphRAGManager实例
     
     Example:
-        >>> import apt_graph_rag as agr
+        >>> import apt.memory.graph_rag as agr
         >>> rag = agr.create_rag_system()
         >>> rag.add_triple("实体1", "关系", "实体2")
         >>> rag.build_indices()

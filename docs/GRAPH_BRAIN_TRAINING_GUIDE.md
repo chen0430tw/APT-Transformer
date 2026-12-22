@@ -286,25 +286,28 @@ print(f"节点A的上边界 (连接的边): {coboundary}")
 degree = gg.compute_degree(0, "A")
 print(f"节点A的度数: {degree}")
 
-# 3. 构建超图 (任意维度)
+# 3. 构建高维复形: 实心四面体 (4 个点、6 条边、4 个面、1 个体)
+# 每个 p-细胞的边界必须是闭合的 (p-1)-链，否则 ∂∘∂ ≠ 0
 gg_hyper = GeneralizedGraph(max_dimension=3)
 
 # 添加0-细胞 (节点)
 for node in ["v1", "v2", "v3", "v4"]:
     gg_hyper.add_cell(0, node)
 
-# 添加1-细胞 (边)
-gg_hyper.add_cell(1, "e1", boundary={"v1", "v2"})
-gg_hyper.add_cell(1, "e2", boundary={"v2", "v3"})
-gg_hyper.add_cell(1, "e3", boundary={"v3", "v1"})
+# 添加1-细胞 (边): 四个点两两相连
+edges = {"e12": ("v1", "v2"), "e13": ("v1", "v3"), "e14": ("v1", "v4"),
+         "e23": ("v2", "v3"), "e24": ("v2", "v4"), "e34": ("v3", "v4")}
+for eid, (a, b) in edges.items():
+    gg_hyper.add_cell(1, eid, boundary_cells={a, b})
 
-# 添加2-细胞 (面/三角形)
-gg_hyper.add_cell(2, "face1", boundary={"e1", "e2", "e3"})
+# 添加2-细胞 (面/三角形): 每个面的边界是三条边围成的闭环
+gg_hyper.add_cell(2, "f123", boundary_cells={"e12", "e23", "e13"})
+gg_hyper.add_cell(2, "f124", boundary_cells={"e12", "e24", "e14"})
+gg_hyper.add_cell(2, "f134", boundary_cells={"e13", "e34", "e14"})
+gg_hyper.add_cell(2, "f234", boundary_cells={"e23", "e34", "e24"})
 
-# 添加3-细胞 (体)
-gg_hyper.add_cell(1, "e4", boundary={"v3", "v4"})
-gg_hyper.add_cell(2, "face2", boundary={"e2", "e4"})
-gg_hyper.add_cell(3, "volume1", boundary={"face1", "face2"})
+# 添加3-细胞 (体): 边界是四个面围成的闭合曲面
+gg_hyper.add_cell(3, "volume1", boundary_cells={"f123", "f124", "f134", "f234"})
 
 print(gg_hyper.summary())
 
@@ -336,9 +339,9 @@ hodge = HodgeLaplacian(kg)
 L0 = hodge.compute_laplacian(dimension=0)  # 节点拉普拉斯
 L1 = hodge.compute_laplacian(dimension=1)  # 边拉普拉斯
 
-# 2. 谱分析
-eigenvalues, eigenvectors = hodge.spectral_decomposition(L0)
-print(f"🔢 特征值: {eigenvalues[:5]}")
+# 2. 谱分析: L_0 最小的 5 个特征值
+eigenvalues, eigenvectors = hodge.compute_spectrum(0, k=5)
+print(f"🔢 特征值: {eigenvalues}")
 
 # 3. 拓扑特征
 betti_numbers = hodge.compute_betti_numbers()
@@ -346,9 +349,12 @@ print(f"📐 Betti数: {betti_numbers}")
 print(f"   - 连通分量数: {betti_numbers[0]}")
 print(f"   - 一维孔洞数: {betti_numbers[1]}")
 
-# 4. 调和形式检测
-harmonic_forms = hodge.find_harmonic_forms(dimension=1, threshold=1e-6)
-print(f"🌊 调和1-形式: {len(harmonic_forms)} 个")
+# 4. 调和形式: 调和 1-形式空间 = ker L_1，维数等于 β_1
+#    Hodge 分解把任意边信号拆成 梯度 + 旋度 + 调和 三个正交部分
+import numpy as np
+edge_signal = np.random.randn(L1.shape[0])
+gradient, curl, harmonic = hodge.hodge_decomposition(1, edge_signal)
+print(f"🌊 调和1-形式空间维数: {betti_numbers[1]}，信号的调和部分范数: {np.linalg.norm(harmonic):.4f}")
 ```
 
 #### 理论基础
