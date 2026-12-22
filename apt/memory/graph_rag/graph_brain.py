@@ -65,7 +65,8 @@ class GraphBrainEngine:
         tau_p: float = 1.0,
         tau_w: float = 10.0,
         gamma: float = 0.1,
-        eta: float = 0.01
+        eta: float = 0.01,
+        huber_scale: float = 2.0
     ):
         """
         Args:
@@ -75,6 +76,10 @@ class GraphBrainEngine:
             tau_w: 权重弛豫时间
             gamma: 自由能梯度系数
             eta: Hebb学习率
+            huber_scale: 张力项 |P_i - mean(B_i)| 的 Huber 平滑宽度，
+                δ_p = huber_scale / n_p（n_p = p 维细胞数，即归一化势能的平均值）
+                实测邻居命中率（basic_usage / 随机 200 实体图）: 0.5→52%/100%,
+                1→94%/100%, 2→100%/100%, ≥3 时 basic_usage 预演化不再触发 CPHL 相变
         """
         self.gg = gg
         self.hodge = HodgeLaplacian(gg)
@@ -85,6 +90,7 @@ class GraphBrainEngine:
         self.tau_w = tau_w
         self.gamma = gamma
         self.eta = eta
+        self.huber_scale = huber_scale
 
         # 拓扑结构索引（边界对、邻接矩阵），图结构变化时自动重建
         self._struct_sig = None
@@ -254,6 +260,17 @@ class GraphBrainEngine:
 
     # ==================== 自由能计算 ====================
 
+    @staticmethod
+    def _huber(d: np.ndarray, delta: float) -> np.ndarray:
+        """Huber 函数 h_δ(d): |d|≤δ 时 d²/(2δ)，否则 |d| - δ/2（C¹ 连续，δ→0 退化为 |d|）"""
+        a = np.abs(d)
+        return np.where(a <= delta, d * d / (2.0 * delta), a - 0.5 * delta)
+
+    @staticmethod
+    def _huber_grad(d: np.ndarray, delta: float) -> np.ndarray:
+        """h_δ'(d) = clip(d/δ, -1, 1)"""
+        return np.clip(d / delta, -1.0, 1.0)
+
     def _compute_free_energy(
         self,
         potentials: Dict[int, np.ndarray],
@@ -271,12 +288,19 @@ class GraphBrainEngine:
         Returns:
             (F, U, S)
         """
-        # 结构张力 U = Σ_{p≥1} Σ_i W_i·Φ_i,  Φ_i = var(B_i) + |P_i - mean(B_i)|
-        # B_i = 细胞 i 的边界细胞势能；无有效边界的细胞不计入
+        # 结构张力 U = Σ_{p≥1} Σ_i W_i·Φ_i,  Φ_i = var(B_i) + h_δ(P_i - mean(B_i))
+        # B_i = 细胞 i 的边界细胞势能；无有效边界的细胞不计入。
+        # h_δ 是 |·| 的 Huber 平滑（δ_p = huber_scale/n_p）。原先直接用 |d|：
+        # 势能按维归一化后量级 ~1/n，而 |d| 的梯度恒为 ±W，不随 d 的大小变化，
+        # 微小的 d 也产生满幅推力，更新方向由 d 的符号决定。激活查询实体后，
+        # 相连边的势能滞后，d<0，这一项把查询的直接邻居压得比远处实体还低
+        # （basic_usage 图上邻居命中率 13%，低于随机的 18%）。
+        # Huber 在 |d|≤δ 时为二次（梯度与差异成正比），在 |d|>δ 时与原 |d| 相同。
         U = 0.0
         for p in range(1, self.gg.max_dimension + 1):
             has, mean, _, var = self._boundary_stats(p, potentials)
-            Phi = var + np.abs(potentials[p] - mean)
+            delta = self.huber_scale / max(len(potentials[p]), 1)
+            Phi = var + self._huber(potentials[p] - mean, delta)
             U += float(np.sum(weights[p][has] * Phi[has]))
         
         # 结构熵 S
@@ -318,14 +342,13 @@ class GraphBrainEngine:
         原实现对每个分量做前向差分，每步 2n+1 次完整的 F 计算（总体 ~O(n³)）。
         解析梯度（d_i = P_i - mean(B_i)，k_i = |B_i|，q = W/Z，Z = ΣW + 1e-10）：
 
-            ∂U/∂P_i         = W_i·sgn(d_i)
-            ∂U/∂P_b (b∈B_i) = W_i·( 2(P_b - mean_i)/k_i - sgn(d_i)/k_i )
-            ∂U/∂W_i         = Φ_i
+            ∂U/∂P_i         = W_i·h'(d_i)
+            ∂U/∂P_b (b∈B_i) = W_i·( 2(P_b - mean_i)/k_i - h'(d_i)/k_i )
+            ∂U/∂W_i         = Φ_i,     h' = clip(d/δ_p, -1, 1)
             ∂S/∂W_j         = (g_j - Σ_k g_k q_k)/Z,   g = -(log q + 1)  (q ≤ 1e-10 处为 0)
             ∇F              = ∇U - T_cog·∇S
 
-        |d| 在 d=0 处不可导，取右导数（sgn(0)→+1，对边界为 +1/k），
-        与原前向差分 (F(x+ε)-F(x))/ε 在折点处的取值一致。
+        Huber 函数处处一阶可导，不再需要折点处的单侧导数约定。
 
         Returns:
             (∇_P F, ∇_W F)
@@ -348,15 +371,14 @@ class GraphBrainEngine:
             has, mean, dev, var = self._boundary_stats(p, P)
             k_safe = np.maximum(k, 1.0)
             d = P[p] - mean
-            # 右导数：d=0 时 |d| 对 P_i 的导数取 +1，对边界取 +1/k
-            sgn_self = np.where(d == 0, 1.0, np.sign(d))
-            sgn_bnd = np.where(d == 0, 1.0, -np.sign(d))
+            delta = self.huber_scale / max(len(P[p]), 1)
+            hg = self._huber_grad(d, delta)
             w = np.where(has, W[p], 0.0)
 
-            grad_P[p] += w * sgn_self
-            pair = w[owner] * (2.0 * dev + sgn_bnd[owner]) / k_safe[owner]
+            grad_P[p] += w * hg
+            pair = w[owner] * (2.0 * dev - hg[owner]) / k_safe[owner]
             grad_P[p - 1] += np.bincount(bidx, weights=pair, minlength=len(P[p - 1]))
-            grad_W[p] += np.where(has, var + np.abs(d), 0.0)
+            grad_W[p] += np.where(has, var + self._huber(d, delta), 0.0)
 
         # ── -T·∇S ──
         for p in range(D + 1):
