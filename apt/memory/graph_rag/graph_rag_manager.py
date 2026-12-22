@@ -87,8 +87,8 @@ class GraphRAGManager:
         
         构建层次:
         - 0-细胞: 实体 (subject, object)
-        - 1-细胞: 关系边 (subject -predicate-> object)
-        - 2-细胞: 事实 (整个三元组)
+        - 1-细胞: 关系边 (subject -predicate-> object) 及其逆边 (object -predicate⁻¹-> subject)
+        - 2-细胞: 事实 (整个三元组)，边界 = 正向边 + 逆边 构成的闭环
         
         Args:
             subject: 主体实体
@@ -174,13 +174,40 @@ class GraphRAGManager:
         rel_id: str,
         metadata: Optional[Dict]
     ) -> str:
-        """添加事实 (2-细胞)"""
+        """
+        添加事实 (2-细胞)
+        
+        2-细胞的边界必须是闭合的 1-链（∂∘∂=0）。只有一条关系边 s→o 的边界不闭合：
+        它的端点 o - s ≠ 0，无法定向，且使 L_1 = B_1^T B_1 + B_2 B_2^T 在每条关系边上
+        多出对角项，L_1 恒非奇异 → β_1 永远为 0，知识图中真实的关系环检测不到。
+        
+        做法: 三元组 (s, p, o) 蕴含逆读法 (o, p⁻¹, s)，为其建逆边 o→s，事实 2-细胞
+        以 正向边 - 逆边 为边界（二边形圆盘，∂ = r - r⁻¹，端点相消，闭合）。
+        - 不新增 0-细胞：实体查询、图脑 0 维状态不受影响
+        - 每个事实加 1 条边 + 1 个面，同伦型不变：Betti 数反映实体关系图本身
+          （β_0 = 连通分量数，β_1 = 独立关系环数）
+        """
         fact_key = f"{subject}|{predicate}|{object}"
         
         if fact_key in self.fact_to_cell_id:
             return self.fact_to_cell_id[fact_key]
         
         cell_id = f"fact:{fact_key}"
+        
+        # 逆边 object -predicate⁻¹-> subject，与正向边端点相同
+        inv_id = f"inv:{fact_key}"
+        self.gg.add_cell(
+            dimension=1,
+            cell_id=inv_id,
+            boundary_cells={self.entity_to_cell_id[subject], self.entity_to_cell_id[object]},
+            attributes={
+                'subject': object,
+                'predicate': f"{predicate}⁻¹",
+                'object': subject,
+                'type': 'inverse_relation',
+                'inverse_of': rel_id
+            }
+        )
         
         attributes = {
             'subject': subject,
@@ -195,7 +222,7 @@ class GraphRAGManager:
         success = self.gg.add_cell(
             dimension=2,
             cell_id=cell_id,
-            boundary_cells={rel_id},
+            boundary_cells={rel_id, inv_id},
             attributes=attributes
         )
         

@@ -325,6 +325,7 @@ class GeneralizedGraph:
             (data, (rows, cols)),
             shape=(n_rows, n_cols)
         ).tocsr()
+        B.eliminate_zeros()  # 自环边的取向系数为 0，不保留显式零
         
         self.incidence_matrices[dimension] = B
         logger.info(f"计算关联矩阵 B_{dimension}: shape={B.shape}, nnz={B.nnz}")
@@ -529,11 +530,20 @@ class GeneralizedGraph:
             )
         
         # 添加2-细胞 (事件/事实)
+        # 边界必须闭合：单条关系边 e1→e2 的端点不相消。为每个三元组建逆边 e2→e1
+        # (逆读法 (e2, rel⁻¹, e1))，事实以 正向边 - 逆边 为边界（二边形圆盘）。
+        # 不新增 0-细胞，同伦型不变，Betti 数反映实体关系图本身。
         for i, (e1, rel, e2) in enumerate(triples):
+            edge_id = f"rel{i}:{e1}-{rel}-{e2}"
+            inv_id = f"inv{i}:{e2}-{rel}⁻¹-{e1}"
+            gg.add_cell(
+                1,
+                inv_id,
+                boundary_cells={f"entity:{e1}", f"entity:{e2}"},
+                attributes={'relation': f"{rel}⁻¹", 'inverse_of': edge_id}
+            )
             fact_id = f"fact{i}:({e1},{rel},{e2})"
-            # 2-细胞的边界是组成该事实的所有边
-            boundary_edges = {f"rel{i}:{e1}-{rel}-{e2}"}
-            gg.add_cell(2, fact_id, boundary_cells=boundary_edges)
+            gg.add_cell(2, fact_id, boundary_cells={edge_id, inv_id})
         
         return gg
 

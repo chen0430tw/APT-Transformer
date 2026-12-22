@@ -108,20 +108,33 @@ class GraphBrainEngine:
         
         logger.info(f"图脑初始化: T_cog={T_cog}, tau_p={tau_p}, tau_w={tau_w}")
     
+    def _cell_ids(self, p: int) -> List[str]:
+        """
+        参与动力学的 p 维细胞 ID（顺序即状态数组下标）。
+        
+        排除带 'inverse_of' 属性的逆关系边：它们只为让事实 2-细胞边界闭合（拓扑层需要），
+        与正向边端点相同、不携带新知识。若计入，能量 U 中每条关系的项会被计两次，
+        相当于把所有关系权重翻倍，改变 0 维势能的演化。
+        """
+        return [
+            cid for cid in self.gg.get_all_cell_ids(p)
+            if 'inverse_of' not in self.gg.get_cell(p, cid).attributes
+        ]
+    
     def _initialize_state(self) -> GraphBrainState:
         """初始化图脑状态"""
         potentials = {}
         weights = {}
         
         for p in range(self.gg.max_dimension + 1):
-            n = len(self.gg.get_all_cell_ids(p))
+            n = len(self._cell_ids(p))
             
             # 初始势能: 均匀分布 + 小扰动
             potentials[p] = np.ones(n) / n + 0.01 * np.random.randn(n)
             potentials[p] = np.maximum(potentials[p], 0)  # 非负
             
             # 初始权重: 细胞权重
-            cell_ids = self.gg.get_all_cell_ids(p)
+            cell_ids = self._cell_ids(p)
             weights[p] = np.array([
                 self.gg.get_cell(p, cid).weight
                 for cid in cell_ids
@@ -145,7 +158,7 @@ class GraphBrainEngine:
         return tuple(
             tuple(
                 (cid, frozenset(self.gg.get_cell(p, cid).boundary))
-                for cid in self.gg.get_all_cell_ids(p)
+                for cid in self._cell_ids(p)
             )
             for p in range(self.gg.max_dimension + 1)
         )
@@ -164,7 +177,7 @@ class GraphBrainEngine:
         if sig == self._struct_sig:
             return
         D = self.gg.max_dimension
-        ids = [self.gg.get_all_cell_ids(p) for p in range(D + 1)]
+        ids = [self._cell_ids(p) for p in range(D + 1)]
         idx = [{cid: i for i, cid in enumerate(lst)} for lst in ids]
 
         self._bnd = {}
@@ -607,7 +620,7 @@ class GraphBrainEngine:
             [(cell_id, potential), ...]
         """
         P_p = self.state.potentials[dimension]
-        cell_ids = self.gg.get_all_cell_ids(dimension)
+        cell_ids = self._cell_ids(dimension)
         
         # 排序
         indices = np.argsort(P_p)[::-1][:top_k]

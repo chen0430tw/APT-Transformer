@@ -345,6 +345,75 @@ class HodgeLaplacian:
                 eigenvectors[rows, j] = V[:, l]
         return eigenvalues, eigenvectors
 
+    def smallest_nonzero_eigenvalues(self, dimension: int, k: int, tol: float = 1e-8,
+                                     max_block_k: int = 512) -> np.ndarray:
+        """
+        L_p（与 compute_laplacian 同样加权）最小的 k 个非零特征值。
+        
+        不能从"最小 k 个特征值里过滤零"得到：零空间维数 = β_p，可远大于 k
+        （3000 三元组的 L_1 零空间 1525 维，前 15 个特征值全为 0）。
+        
+        做法: L_p = W(B_p^T B_p + B_{p+1} B_{p+1}^T)W = A^T A，A = [B_p; B_{p+1}^T]·W。
+        A^T A 与 A A^T 非零谱相同，取阶数较小的一侧作 Gram 矩阵 G，按连通块:
+        - 块 ≤ DENSE_LIMIT: 稠密求全部特征值，取非零部分
+        - 更大的块: 由 A 子块的精确秩得到该块零空间维数 z，求最小 z+k 个特征值后去掉前 z 个；
+          z+k 超过 max_block_k 时告警并跳过该块
+        """
+        from scipy.sparse.csgraph import connected_components
+        
+        P = self.gg.max_dimension
+        n_p = len(self.gg.get_all_cell_ids(dimension))
+        if n_p == 0:
+            return np.array([])
+        parts = []
+        if dimension > 0:
+            parts.append(self.gg.compute_incidence_matrix(dimension))
+        if dimension < P:
+            parts.append(self.gg.compute_incidence_matrix(dimension + 1).T)
+        if not parts:
+            return np.array([])
+        W = sp.diags(self._get_weight_vector(dimension))
+        A = sp.csr_matrix(sp.vstack(parts) @ W, dtype=np.float64)
+        
+        use_cols = n_p <= A.shape[0]
+        G = sp.csr_matrix(A.T @ A if use_cols else A @ A.T)
+        G.eliminate_zeros()
+        
+        n_comp, labels = connected_components(G, directed=False)
+        order = np.argsort(labels, kind='stable')
+        bounds = np.searchsorted(labels[order], np.arange(n_comp + 1))
+        diag = G.diagonal()
+        
+        found = []
+        for c in range(n_comp):
+            idx = order[bounds[c]:bounds[c + 1]]
+            m = len(idx)
+            if m == 1:
+                v = diag[idx[0]]
+                if v > tol:
+                    found.append(np.array([v]))
+                continue
+            block = G[idx][:, idx]
+            if m <= self.DENSE_LIMIT:
+                ev = np.linalg.eigvalsh(block.toarray())
+                found.append(ev[ev > tol])
+                continue
+            A_sub = A[:, idx] if use_cols else A[idx, :]
+            z = m - self._sparse_rank(A_sub, 1e-10)
+            if z + k > max_block_k:
+                logger.warning(
+                    f"L_{dimension}: {m} 阶块零空间 {z} 维，求非零特征值需 {z + k} 个特征对，"
+                    f"超过上限 {max_block_k}，该块未计入"
+                )
+                continue
+            ev, _ = self._block_smallest(block, z + k)
+            found.append(np.sort(ev)[z:])
+        
+        if not found:
+            return np.array([])
+        allv = np.sort(np.concatenate(found))
+        return allv[:k]
+    
     def get_smallest_nonzero_eigenvalue(
         self,
         dimension: int,
@@ -362,10 +431,7 @@ class HodgeLaplacian:
         Returns:
             λ_1 (最小非零特征值)
         """
-        eigenvalues, _ = self.compute_spectrum(dimension, k=10)
-        
-        # 找第一个非零特征值
-        nonzero = eigenvalues[eigenvalues > tol]
+        nonzero = self.smallest_nonzero_eigenvalues(dimension, k=1, tol=tol)
         
         if len(nonzero) == 0:
             logger.warning(f"L_{dimension} 没有非零特征值")
@@ -375,17 +441,11 @@ class HodgeLaplacian:
     
     def get_spectral_gap(self, dimension: int) -> float:
         """
-        计算谱间隙 λ_2 - λ_1
+        计算谱间隙 λ_2 - λ_1（最小两个非零特征值之差）
         
         谱间隙越大 -> 系统越稳定
         """
-        eigenvalues, _ = self.compute_spectrum(dimension, k=15)
-        
-        if len(eigenvalues) < 2:
-            return 0.0
-        
-        # 过滤零特征值
-        nonzero = eigenvalues[eigenvalues > 1e-8]
+        nonzero = self.smallest_nonzero_eigenvalues(dimension, k=2)
         
         if len(nonzero) < 2:
             return 0.0
@@ -471,6 +531,52 @@ class HodgeLaplacian:
                 k = min(k * 2, max_k)
         return kernel
     
+    @staticmethod
+    def _sparse_rank(B: sp.spmatrix, tol: float, is_graph_incidence: bool = False) -> int:
+        """
+        稀疏矩阵的精确秩：按行列二部图的连通分量分块，rank = Σ 各块秩。
+        
+        - 定向图关联矩阵的块: 秩 = 块内顶点数 - 1（连通图的关联矩阵）
+        - 其余块: 稠密 SVD 求秩（相对阈值 tol）；行列都超过 DENSE_LIMIT 的块
+          退回 dim ker(BᵀB) 的块计数
+        """
+        from scipy.sparse.csgraph import connected_components
+        
+        # copy=True: 同 dtype 时 csr_matrix 与传入矩阵共享数组，eliminate_zeros 原地压缩
+        # 会破坏调用方缓存的关联矩阵（其 indptr 未同步更新，索引变成垃圾值）
+        B = sp.csr_matrix(B, dtype=np.float64, copy=True)
+        B.eliminate_zeros()
+        n_r, n_c = B.shape
+        if B.nnz == 0:
+            return 0
+        # 二部图: 行节点 0..n_r-1，列节点 n_r..n_r+n_c-1
+        coo = B.tocoo()
+        G = sp.coo_matrix((np.ones(B.nnz), (coo.row, coo.col + n_r)), shape=(n_r + n_c,) * 2)
+        n_comp, labels = connected_components(G, directed=False)
+        row_lab, col_lab = labels[:n_r], labels[n_r:]
+        
+        rank = 0
+        rows_by = np.argsort(row_lab, kind='stable')
+        cols_by = np.argsort(col_lab, kind='stable')
+        rb = np.searchsorted(row_lab[rows_by], np.arange(n_comp + 1))
+        cb = np.searchsorted(col_lab[cols_by], np.arange(n_comp + 1))
+        for c in range(n_comp):
+            r_idx = rows_by[rb[c]:rb[c + 1]]
+            c_idx = cols_by[cb[c]:cb[c + 1]]
+            if len(r_idx) == 0 or len(c_idx) == 0:
+                continue  # 孤立行/列（全零）
+            if is_graph_incidence:
+                rank += len(r_idx) - 1
+                continue
+            block = B[r_idx][:, c_idx]
+            if min(block.shape) <= HodgeLaplacian.DENSE_LIMIT:
+                sv = np.linalg.svd(block.toarray(), compute_uv=False)
+                rank += int(np.sum(sv > tol * max(1.0, sv[0])))
+            else:
+                BtB = sp.csr_matrix(block.T @ block)
+                rank += block.shape[1] - HodgeLaplacian._kernel_dim(BtB, tol)
+        return rank
+    
     def compute_betti_numbers(self, tol: float = 1e-6) -> List[int]:
         """
         计算各维度Betti数 β_p
@@ -483,7 +589,8 @@ class HodgeLaplacian:
         - β_2: 空腔数量 (孔洞)
         - β_p: p维"洞"的数量
         
-        注意: 只有 ∂∘∂=0（边界闭合）时 dim ker L_p 才等于同调群维数；
+        ∂∘∂=0 时 dim ker L_p = n_p - rank B_p - rank B_{p+1}（Hodge 定理），
+        按秩公式精确计算；否则按定义计算 dim ker L_p，且
         compute_incidence_matrix 会对不闭合的细胞给出警告。
         
         Returns:
@@ -494,34 +601,41 @@ class HodgeLaplacian:
         
         logger.info("计算Betti数...")
         
-        betti_numbers = []
-
+        P = self.gg.max_dimension
+        n_cells = [len(self.gg.get_all_cell_ids(p)) for p in range(P + 1)]
+        
         # 所有 1-细胞都是普通边（≤2 个端点）时 B_1 是定向图的关联矩阵
-        plain_edges = self.gg.max_dimension >= 1 and all(
+        plain_edges = P >= 1 and all(
             len(self.gg.get_cell(1, cid).boundary) <= 2
             for cid in self.gg.get_all_cell_ids(1)
         )
-        no_2_cells = self.gg.max_dimension < 2 or len(self.gg.get_all_cell_ids(2)) == 0
-
-        for p in range(self.gg.max_dimension + 1):
-            if p == 1 and plain_edges and no_2_cells:
-                # 普通图: L_1 = B_1^T B_1，β_1 = |E| - rank(B_1) = |E| - |V| + β_0（圈秩，精确）。
-                # 这个零空间往往很大（随机图 3000 边时 β_1=1532），特征分解计数代价高
-                n_edges = len(self.gg.get_all_cell_ids(1))
-                n_nodes = len(self.gg.get_all_cell_ids(0))
-                beta_p = n_edges - n_nodes + betti_numbers[0]
+        B = {p: self.gg.compute_incidence_matrix(p) for p in range(1, P + 1)}
+        
+        # ∂∘∂=0 时（链复形）用秩公式，精确且廉价:
+        #   β_p = n_p - rank(B_p) - rank(B_{p+1})
+        # 关联矩阵按非零结构分成许多小块，逐块求秩；L_p 的零空间则往往是一个大块
+        # （3000 三元组的 L_1 为 6000 阶单块、零空间 ~1500 维，逐个求特征值会卡死）
+        is_chain_complex = all(
+            abs(B[p] @ B[p + 1]).max() == 0 if B[p].nnz and B[p + 1].nnz else True
+            for p in range(1, P)
+        )
+        
+        betti_numbers = []
+        if is_chain_complex:
+            rank = {0: 0, P + 1: 0}
+            for p in range(1, P + 1):
+                rank[p] = self._sparse_rank(B[p], tol, is_graph_incidence=(p == 1 and plain_edges))
+            for p in range(P + 1):
+                beta_p = n_cells[p] - rank[p] - rank[p + 1]
                 betti_numbers.append(int(beta_p))
                 logger.info(f"β_{p} = {beta_p}")
-                continue
-
-            L_p = self.combinatorial_laplacian(p)
-
-            # L_0 在普通图时是图 Laplacian D-A，每个连通分量零空间恰为 1 维，无需特征分解
-            is_graph_lap = (p == 0 and plain_edges)
-
-            beta_p = self._kernel_dim(L_p, tol, is_graph_laplacian=is_graph_lap)
-            betti_numbers.append(int(beta_p))
-            logger.info(f"β_{p} = {beta_p}")
+        else:
+            # ∂∘∂≠0 时同调群无定义，退回按定义 dim ker L_p 计算（compute_incidence_matrix 已告警）
+            for p in range(P + 1):
+                L_p = self.combinatorial_laplacian(p)
+                beta_p = self._kernel_dim(L_p, tol, is_graph_laplacian=(p == 0 and plain_edges))
+                betti_numbers.append(int(beta_p))
+                logger.info(f"β_{p} = {beta_p}")
         
         self.betti_numbers = betti_numbers
         return betti_numbers
