@@ -64,7 +64,8 @@ except ImportError:
 # ═══════════════════════════════════════════════════════════
 try:
     try:
-        from apt.memory.graph_rag.graph_brain import GraphBrain
+        # 类名是 GraphBrainEngine；对外保留 GraphBrain 这个导出名
+        from apt.memory.graph_rag.graph_brain import GraphBrainEngine as GraphBrain
     except ImportError:
         GraphBrain = None
 except ImportError:

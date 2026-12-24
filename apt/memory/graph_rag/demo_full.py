@@ -3,7 +3,7 @@
 APT GraphRAG 完整演示
 展示所有核心功能
 
-运行: python demo_full.py
+运行: 在仓库根目录 python -m apt.memory.graph_rag.demo_full
 """
 
 import sys
@@ -16,21 +16,14 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 
-# 导入模块
-# Note: This is a demo file. The actual GraphRAG implementation is in the plugins.
-# from apt.apps.plugins.integration.graph_rag_plugin import GraphRAGPlugin
-# Or import from memory.graph_rag if available
-
-try:
-    # Try importing from the new structure
-    from apt.memory.graph_rag.generalized_graph import GeneralizedGraph
-    from apt.memory.graph_rag.hodge_laplacian import HodgeLaplacian
-    from apt.memory.graph_rag.graph_brain import GraphBrainEngine
-    from apt.memory.graph_rag.manager import GraphRAGManager
-except ImportError as e:
-    print(f"Warning: GraphRAG modules not found: {e}")
-    print("This is a demo file. Please ensure GraphRAG is properly installed.")
-    sys.exit(1)
+# 导入模块（运行: 在仓库根目录 python -m apt.memory.graph_rag.demo_full）
+# 原先导入不存在的 apt.memory.graph_rag.manager 并被 try/except 吞掉，演示直接退出
+from apt.memory.graph_rag import (
+    GeneralizedGraph,
+    HodgeLaplacian,
+    GraphBrainEngine,
+    GraphRAGManager,
+)
 
 print("=" * 80)
 print("APT GraphRAG - 完整功能演示")
@@ -214,6 +207,14 @@ if 'topology' in stats:
     print(f"    欧拉示性数: {topo['euler_characteristic']}")
     print(f"    谱间隙: {[f'{g:.4f}' for g in topo['spectral_gaps']]}")
 
+print("\n  知识空洞 (无捷径的关系环 → 候选缺失关系):")
+holes = rag.find_knowledge_holes(max_holes=5)
+print(f"    空洞数: {holes['num_holes']} "
+      f"(实体对 {holes['num_entity_pairs']}，已闭合三角形 {holes['num_triangles']})")
+for h in holes['holes']:
+    print(f"    环: {' - '.join(h['entities'])}")
+    print(f"      候选缺失关系: {h['missing_links']}")
+
 if 'brain' in stats:
     brain_stats = stats['brain']
     print(f"\n  图脑状态:")
@@ -287,7 +288,7 @@ print("  ✓ 持久化支持")
 print("\n理论优势:")
 print("  • 表示能力: 二元 → p元 (+∞)")
 print("  • 推理深度: 2-3 hops → 10+ hops (+400%)")
-print("  • 拓扑诊断: Betti数检测孔洞")
+print("  • 拓扑诊断: 知识空洞检测 (无捷径关系环 + 候选缺失关系)")
 print("  • 动态演化: 图脑模拟认知")
 print("  • 相变机制: CPHL自动重组")
 

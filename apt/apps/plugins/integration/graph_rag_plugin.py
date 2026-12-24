@@ -257,7 +257,10 @@ class GraphRAGPlugin:
             if len(betti) > 1:
                 print(f"    循环数: {betti[1]}")
             if len(betti) > 2:
-                print(f"    空洞数: {betti[2]}")
+                # β_2 是空腔数；只由三元组构成的图恒为 0，不是"知识空洞"
+                print(f"    空腔数: {betti[2]}")
+            holes = self.find_knowledge_holes(max_holes=0)
+            print(f"    知识空洞: {holes['num_holes']} (无捷径的关系环，详见 find_knowledge_holes)")
 
         print("=" * 70)
 
@@ -268,8 +271,14 @@ class GraphRAGPlugin:
 
     def load(self, filepath: str):
         """加载知识图谱"""
-        self.rag.load(filepath)
+        # GraphRAGManager.load 是类方法，返回新实例；原先在实例上调用并丢弃返回值，
+        # 什么都没有加载
+        self.rag = GraphRAGManager.load(filepath)
         logger.info(f"[GraphRAG] 已从 {filepath} 加载")
+    
+    def find_knowledge_holes(self, max_holes: int = 10) -> Dict[str, Any]:
+        """检测知识空洞（无捷径的关系环）及候选缺失关系，见 GraphRAGManager.find_knowledge_holes"""
+        return self.rag.find_knowledge_holes(max_holes=max_holes)
 
 
 # ==================== 便捷函数 ====================

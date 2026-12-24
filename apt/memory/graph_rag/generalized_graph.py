@@ -206,16 +206,32 @@ class GeneralizedGraph:
     def get_coboundary(self, dimension: int, cell_id: str) -> Set[str]:
         """获取细胞的上边界 (哪些细胞以它为边界)"""
         coboundary = set()
+        if dimension >= self.max_dimension:
+            # 最高维细胞没有上边界（self.cells 中不存在 max_dimension+1 这一层）
+            return coboundary
         for cid, cell in self.cells[dimension + 1].items():
             if cell_id in cell.boundary:
                 coboundary.add(cid)
         return coboundary
     
     def get_neighbors(self, dimension: int, cell_id: str) -> Set[str]:
-        """获取同维邻居 (共享边界的细胞)"""
+        """
+        获取同维邻居
+        
+        p≥1: 共享至少一个边界细胞（下邻接）
+        p=0: 顶点没有边界，下邻接恒为空；改用上邻接——共享一条 1-细胞的顶点，
+             即普通图意义下的相邻实体（旧实现返回空集，依赖它的邻域查询永远无结果）
+        """
         cell = self.get_cell(dimension, cell_id)
-        if not cell or dimension == 0:
+        if not cell:
             return set()
+        
+        if dimension == 0:
+            neighbors = set()
+            for edge_id in self.get_coboundary(0, cell_id):
+                neighbors.update(self.get_cell(1, edge_id).boundary)
+            neighbors.discard(cell_id)
+            return neighbors
         
         neighbors = set()
         # 找所有共享至少一个边界细胞的同维细胞
@@ -236,26 +252,33 @@ class GeneralizedGraph:
     
     def verify_chain_complex(self) -> bool:
         """
-        验证链复形条件: ∂_{p-1} ∘ ∂_p = ∅
-        (边界的边界为空)
-        """
-        for p in range(2, self.max_dimension + 1):
-            for cell_id, cell in self.cells[p].items():
-                # 获取边界的边界
-                boundary_of_boundary = set()
-                for b_id in cell.boundary:
-                    b_cell = self.get_cell(p - 1, b_id)
-                    if b_cell:
-                        boundary_of_boundary.update(b_cell.boundary)
-                
-                # 检查边界的边界是否相互抵消
-                # (在有向图中应该成对出现并抵消)
-                if len(boundary_of_boundary) > 0:
-                    # 简化检查：边界的边界应该是偶数(成对)
-                    # 严格检查需要考虑取向
-                    logger.debug(f"细胞 {cell_id} 的边界的边界非空: {boundary_of_boundary}")
+        验证链复形条件 ∂_{p-1} ∘ ∂_p = 0（边界的边界为零），对所有 p ≥ 2。
         
-        return True
+        用带取向的关联矩阵检查 B_{p-1} @ B_p == 0。compute_incidence_matrix 会为每个
+        p≥2 细胞求使边界闭合的取向；边界不闭合（无法定向）的细胞会让乘积非零。
+        旧实现无论如何都返回 True。
+        
+        Returns:
+            是否满足；不满足时以 warning 列出违例细胞
+        """
+        ok = True
+        for p in range(2, self.max_dimension + 1):
+            B_pm1 = self.compute_incidence_matrix(p - 1)
+            B_p = self.compute_incidence_matrix(p)
+            if B_pm1.nnz == 0 or B_p.nnz == 0:
+                continue
+            prod = sp.csr_matrix(B_pm1 @ B_p)
+            prod.eliminate_zeros()
+            if prod.nnz:
+                bad_cols = np.unique(prod.tocoo().col)
+                ids = self.get_all_cell_ids(p)
+                bad = [ids[j] for j in bad_cols]
+                logger.warning(
+                    f"∂_{p-1}∘∂_{p} ≠ 0: {len(bad)} 个 {p}-细胞的边界不闭合，"
+                    f"如 {bad[:5]}"
+                )
+                ok = False
+        return ok
     
     # ==================== 关联矩阵 ====================
     
@@ -283,18 +306,37 @@ class GeneralizedGraph:
         cell_to_idx_p = {cid: i for i, cid in enumerate(cells_p)}
         cell_to_idx_pm1 = {cid: i for i, cid in enumerate(cells_pm1)}
         
-        # 构建稀疏矩阵
+        # 构建稀疏矩阵（带取向 τ = ±1）
+        # 不带取向时 L_0 = B_1 B_1^T = D + A（无符号拉普拉斯），Betti 数在
+        # 含奇环的图上出错（三角形得到 β=[0,0,0]）。
+        B_lower = self.compute_incidence_matrix(dimension - 1).tocsc() if dimension >= 2 else None
         rows, cols, data = [], [], []
-        
+        unclosed = []
+
         for j, cid in enumerate(cells_p):
             cell = self.get_cell(dimension, cid)
-            for boundary_id in cell.boundary:
-                i = cell_to_idx_pm1[boundary_id]
-                # 简化: 使用 +1 表示边界关系
-                # 完整实现需要考虑取向τ (±1)
+            b_ids = sorted(cell.boundary)
+            b_idx = [cell_to_idx_pm1[b] for b in b_ids]
+
+            if dimension == 1:
+                signs = self._orient_edge(b_idx)
+            else:
+                signs = self._orient_cell(b_idx, B_lower)
+                if signs is None:
+                    unclosed.append(cid)
+                    signs = [1.0] * len(b_idx)
+
+            for i, s in zip(b_idx, signs):
                 rows.append(i)
                 cols.append(j)
-                data.append(1.0)
+                data.append(s)
+
+        if unclosed:
+            logger.warning(
+                f"B_{dimension}: {len(unclosed)} 个 {dimension}-细胞的边界不闭合 "
+                f"(∂∘∂≠0，如 {unclosed[0]})，无法定向，取向按 +1 处理；"
+                f"这些细胞相关的 β_{dimension-1}/β_{dimension} 不具拓扑意义"
+            )
         
         n_rows = len(cells_pm1)
         n_cols = len(cells_p)
@@ -303,14 +345,118 @@ class GeneralizedGraph:
             (data, (rows, cols)),
             shape=(n_rows, n_cols)
         ).tocsr()
+        B.eliminate_zeros()  # 自环边的取向系数为 0，不保留显式零
         
         self.incidence_matrices[dimension] = B
         logger.info(f"计算关联矩阵 B_{dimension}: shape={B.shape}, nnz={B.nnz}")
         
         return B
     
-    # ==================== 工具方法 ====================
+    def close_open_fact_cells(self) -> int:
+        """
+        修复边界不闭合的事实 2-细胞（旧版本构建/保存的图）。
+        
+        旧版本的事实细胞边界只有一条关系边 s→o（∂∘∂≠0，β_1 恒为 0）。新版本为每个事实
+        建逆边 o→s，事实以 正向边 - 逆边 为边界。本方法对"边界恰为一条普通边（两端点）"
+        的 2-细胞补建逆边，与 GraphRAGManager._add_fact / from_knowledge_triples 的结构一致。
+        
+        Returns:
+            修复的细胞数
+        """
+        if self.max_dimension < 2:
+            return 0
+        fixed = 0
+        for fid in list(self.get_all_cell_ids(2)):
+            fact = self.get_cell(2, fid)
+            if len(fact.boundary) != 1:
+                continue
+            (rel_id,) = tuple(fact.boundary)
+            rel = self.get_cell(1, rel_id)
+            if rel is None or len(rel.boundary) != 2 or 'inverse_of' in rel.attributes:
+                continue
+            key = fid[len('fact:'):] if fid.startswith('fact:') else fid
+            inv_id = f"inv:{key}"
+            at = rel.attributes
+            self.add_cell(
+                1, inv_id,
+                boundary_cells=set(rel.boundary),
+                attributes={
+                    'subject': at.get('object'),
+                    'predicate': f"{at.get('predicate', at.get('relation', ''))}⁻¹",
+                    'object': at.get('subject'),
+                    'type': 'inverse_relation',
+                    'inverse_of': rel_id,
+                },
+            )
+            new_boundary = {rel_id, inv_id}
+            fact.boundary = new_boundary
+            self.boundary_cache[(2, fid)] = new_boundary
+            fixed += 1
+        if fixed:
+            self._invalidate_cache()
+            logger.info(f"已闭合 {fixed} 个旧版事实细胞的边界（补建逆边）")
+        return fixed
     
+    @staticmethod
+    def _orient_edge(b_idx: List[int]) -> List[float]:
+        """
+        1-细胞取向: 边界 {u, v}（按 ID 排序）记为 v - u，即 [-1, +1]。
+        取向的选择不影响 L_0 = B_1 B_1^T = D - A 和 Betti 数。
+        自环（边界只有一个点）: ∂ = u - u = 0。
+        """
+        if len(b_idx) == 2:
+            return [-1.0, 1.0]
+        if len(b_idx) == 1:
+            return [0.0]
+        # 超边（>2 个端点）没有标准的链复形取向，保持 +1
+        return [1.0] * len(b_idx)
+
+    @staticmethod
+    def _orient_cell(b_idx: List[int], B_lower: sp.spmatrix) -> Optional[List[float]]:
+        """
+        p≥2 细胞取向: 为每个边界 (p-1)-细胞选符号 s_k，使 ∂_{p-1}(Σ s_k e_k) = 0。
+
+        闭合边界上每个 (p-2)-面恰好被两个边界细胞共享，约束
+            s_a·B[v,a] + s_b·B[v,b] = 0
+        沿共享面 BFS 传播符号。若某个面被 ≠2 个边界细胞覆盖或约束矛盾，
+        说明边界不闭合（不是合法的 p-细胞），返回 None。
+        """
+        sub = B_lower[:, b_idx].tocsr()
+        face_members: Dict[int, List[Tuple[int, float]]] = {}
+        coo = sub.tocoo()
+        for v, k, val in zip(coo.row, coo.col, coo.data):
+            if val != 0:
+                face_members.setdefault(int(v), []).append((int(k), float(val)))
+
+        m = len(b_idx)
+        adj: Dict[int, List[Tuple[int, float]]] = {k: [] for k in range(m)}
+        for members in face_members.values():
+            if len(members) != 2:
+                return None
+            (a, va), (b, vb) = members
+            # s_b = -s_a·va/vb
+            adj[a].append((b, -va / vb))
+            adj[b].append((a, -vb / va))
+
+        signs: List[Optional[float]] = [None] * m
+        for start in range(m):
+            if signs[start] is not None:
+                continue
+            signs[start] = 1.0
+            queue = [start]
+            while queue:
+                a = queue.pop()
+                for b, ratio in adj[a]:
+                    want = signs[a] * ratio
+                    if signs[b] is None:
+                        signs[b] = want
+                        queue.append(b)
+                    elif signs[b] != want:
+                        return None
+        return signs
+
+    # ==================== 工具方法 ====================
+
     def _invalidate_cache(self):
         """清除缓存"""
         self.incidence_matrices.clear()
@@ -405,14 +551,13 @@ class GeneralizedGraph:
             gg.add_cell(0, node)
         
         # 添加1-细胞 (边)
+        # 每条边只建一个 1-细胞：边界是无序集合 {src, tgt}，正反两个方向的细胞
+        # 边界完全相同，旧实现为无向边再加一条反向细胞，相当于每条边变成二重边，
+        # 每对凭空多出一个 1-环（三角形算出 β_1=4 而非 1）。方向记在属性里。
         for i, (src, tgt) in enumerate(edges):
             edge_id = f"e{i}_{src}->{tgt}"
-            gg.add_cell(1, edge_id, boundary={src, tgt})
-            
-            if not directed:
-                # 无向图: 添加反向边
-                edge_id_rev = f"e{i}_{tgt}->{src}"
-                gg.add_cell(1, edge_id_rev, boundary={tgt, src})
+            gg.add_cell(1, edge_id, boundary_cells={src, tgt},
+                        attributes={'source': src, 'target': tgt, 'directed': directed})
         
         return gg
     
@@ -445,16 +590,25 @@ class GeneralizedGraph:
             gg.add_cell(
                 1,
                 edge_id,
-                boundary={f"entity:{e1}", f"entity:{e2}"},
+                boundary_cells={f"entity:{e1}", f"entity:{e2}"},
                 attributes={'relation': rel}
             )
         
         # 添加2-细胞 (事件/事实)
+        # 边界必须闭合：单条关系边 e1→e2 的端点不相消。为每个三元组建逆边 e2→e1
+        # (逆读法 (e2, rel⁻¹, e1))，事实以 正向边 - 逆边 为边界（二边形圆盘）。
+        # 不新增 0-细胞，同伦型不变，Betti 数反映实体关系图本身。
         for i, (e1, rel, e2) in enumerate(triples):
+            edge_id = f"rel{i}:{e1}-{rel}-{e2}"
+            inv_id = f"inv{i}:{e2}-{rel}⁻¹-{e1}"
+            gg.add_cell(
+                1,
+                inv_id,
+                boundary_cells={f"entity:{e1}", f"entity:{e2}"},
+                attributes={'relation': f"{rel}⁻¹", 'inverse_of': edge_id}
+            )
             fact_id = f"fact{i}:({e1},{rel},{e2})"
-            # 2-细胞的边界是组成该事实的所有边
-            boundary_edges = {f"rel{i}:{e1}-{rel}-{e2}"}
-            gg.add_cell(2, fact_id, boundary=boundary_edges)
+            gg.add_cell(2, fact_id, boundary_cells={edge_id, inv_id})
         
         return gg
 

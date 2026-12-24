@@ -3,7 +3,7 @@
 ## 📁 完整文件清单
 
 ```
-apt_graph_rag/
+apt/memory/graph_rag/
 ├── __init__.py                    # 包初始化，导出核心类
 ├── README.md                      # 项目主文档
 ├── INTEGRATION.md                 # APT集成指南  
@@ -172,7 +172,7 @@ torch>=1.10.0        # GPU加速 (未来)
 ### 基础流程
 
 ```python
-from apt_graph_rag import GraphRAGManager
+from apt.memory.graph_rag import GraphRAGManager
 
 # 1. 创建
 rag = GraphRAGManager(max_dimension=2)
