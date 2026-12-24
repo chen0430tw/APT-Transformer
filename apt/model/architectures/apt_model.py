@@ -1038,6 +1038,14 @@ class AutopoieticAttention(_CausalGateMixin, nn.Module):
                 am = am.view(b, 1, am.size(-2), am.size(-1)).contiguous()
             composed_mask = am if composed_mask is None else (composed_mask | am)
 
+        # is_causal 与显式遮罩同时出现时, 把因果遮罩并进去 (SDPA 不接受两者同时给出)。
+        # 只有因果遮罩时保留 is_causal=True、不建遮罩张量: 传显式遮罩会让 SDPA 用不了 FlashAttention,
+        # 退到 efficient-attention (H100 上 d1536/18 层/序列 3072 时注意力慢约 6 倍)。
+        if is_causal and composed_mask is not None:
+            causal = torch.triu(torch.ones(t, key.size(1), device=query.device, dtype=torch.bool), diagonal=1)
+            composed_mask = composed_mask | causal.view(1, 1, t, -1)
+            is_causal = False
+
         # SDPA fast path（FlashAttention → Efficient → Math 自动降级）
         if hasattr(F, "scaled_dot_product_attention"):
             dropout_p = self.dropout if self.training else 0.0
@@ -1458,7 +1466,8 @@ class APTDecoderLayer(_NormPositionMixin, nn.Module):
         tgt_mask: Optional[torch.Tensor] = None,
         memory_mask: Optional[torch.Tensor] = None,
         tgt_key_padding_mask: Optional[torch.Tensor] = None,
-        memory_key_padding_mask: Optional[torch.Tensor] = None
+        memory_key_padding_mask: Optional[torch.Tensor] = None,
+        tgt_is_causal: bool = False,
     ) -> torch.Tensor:
         """
         解码器层前向传播（集成左旋平滑 + MoE）
@@ -1470,6 +1479,7 @@ class APTDecoderLayer(_NormPositionMixin, nn.Module):
             memory_mask: 记忆掩码 [tgt_len, src_len]
             tgt_key_padding_mask: 目标填充掩码 [batch_size, tgt_len]
             memory_key_padding_mask: 记忆填充掩码 [batch_size, src_len]
+            tgt_is_causal: 自注意力按因果遮罩计算 (可与 tgt_mask=None 搭配, 走 SDPA 的 is_causal 快速路径)
 
         返回:
             output: 解码器层输出
@@ -1482,7 +1492,8 @@ class APTDecoderLayer(_NormPositionMixin, nn.Module):
             key=h,
             value=h,
             attn_mask=tgt_mask,
-            key_padding_mask=tgt_key_padding_mask
+            key_padding_mask=tgt_key_padding_mask,
+            is_causal=tgt_is_causal,
         )
         tgt2_dropout = self.dropout1(tgt2)
 
@@ -1968,9 +1979,6 @@ class APTModel(nn.Module):
         x = self.token_embedding(input_ids) * self.embed_scale
         x = self.positional_encoding(x)
 
-        # causal mask (S, S)，True=mask
-        causal_mask = self._build_causal_mask(seqlen, device=device)
-
         # key padding mask (B, S)，True=mask
         key_padding_mask: Optional[torch.Tensor] = None
         if attention_mask is not None:
@@ -1978,6 +1986,10 @@ class APTModel(nn.Module):
                 key_padding_mask = ~attention_mask
             else:
                 key_padding_mask = (attention_mask == 0)
+
+        # 因果遮罩: 没有 padding 时不建 (S, S) 遮罩张量, 由注意力用 is_causal=True (FlashAttention 可用);
+        # 有 padding 时注意力把因果遮罩与 padding 合并成显式遮罩。两种写法结果相同。
+        causal_mask = None
 
         links = getattr(self, "covariant_links", None)
         if links is None:
@@ -1989,6 +2001,7 @@ class APTModel(nn.Module):
                     tgt_key_padding_mask=key_padding_mask,
                     memory_mask=None,
                     memory_key_padding_mask=None,
+                    tgt_is_causal=True,
                 )
         else:
             # 协变的层间连接 (apt/model/layers/covariance.py): 第 i 层输入 = Σ_j c[i,j]·h_j
@@ -2002,6 +2015,7 @@ class APTModel(nn.Module):
                     tgt_key_padding_mask=key_padding_mask,
                     memory_mask=None,
                     memory_key_padding_mask=None,
+                    tgt_is_causal=True,
                 ))
             x = links.mix(len(self.decoder_layers), hs, c)
 
